@@ -34,6 +34,8 @@ pnpm release:artifacts
 
 `version:set` 只更新包版本，不提交、不打标签。新增或升级依赖后先运行 `licenses:generate`，核对版本和版权文本后再检查；缺失的上游文本来源记录在 `licenses/supplemental.json`。
 
+`app:dir` 和 `app:dist` 均显式传入 `--publish never`，只构建本地产物；标签或 CI 环境不会触发 electron-builder 上传，也无需为打包配置 `GH_TOKEN`。GitHub 发布由工作流最后的 `softprops/action-gh-release` 步骤使用内置 `GITHUB_TOKEN` 和 `contents: write` 权限完成。
+
 `app:dist` 生成 `dist/win-unpacked/` 和 `dist/Jot Setup 版本号.exe`。发行整理脚本检查必需资源及版本后生成：
 
 ```text
