@@ -1,4 +1,6 @@
 import { WorkReportService } from './operations/work-reports'
+import { ActivityService } from './activity/service'
+import type { ActivityDiscoveryOptions } from './activity/sources'
 import { AiExecutor } from './agent/executor'
 import { ContentService } from './content/scope'
 import { LibraryPins } from './content/pins'
@@ -47,6 +49,8 @@ export interface CoreOptions {
   /** 当前时间，测试里可以替换 */
   now?: () => Date
   systemDarkMode?: () => boolean
+  activityDiscovery?: ActivityDiscoveryOptions
+  activityTraceEnv?: NodeJS.ProcessEnv
 }
 
 /**
@@ -80,6 +84,7 @@ export class Core {
   readonly dateNotes: DateNoteService
   readonly workDiary: WorkDiaryService
   readonly workReports: WorkReportService
+  readonly activity: ActivityService
   private scheduleTimer: NodeJS.Timeout | null = null
   /** 正在进行的定时检查，关闭前要等它结束 */
   private ticking: Promise<unknown> = Promise.resolve()
@@ -174,6 +179,13 @@ export class Core {
     this.dateNotes = new DateNoteService(this)
     this.workDiary = new WorkDiaryService(this)
     this.workReports = new WorkReportService(this)
+    this.activity = new ActivityService({
+      vault: this.vault, index: this.index, jobs: this.jobs, executor: this.executor, userDataDir: opts.userDataDir,
+      discovery: opts.activityDiscovery, traceEnv: opts.activityTraceEnv, now: () => this.now(),
+      changed: () => opts.emit('activity:changed', null), mutate: operation => this.mutate(operation),
+    })
+    this.jobs.register('activity-summary', (payload, ctx) =>
+      this.activity.summarize(String(payload.path), payload.force === true, ctx.signal, ctx.recordExecution))
     this.extensions = new AppExtensionManager(this, opts.bundledAppExtensionRoot ?? path.resolve(import.meta.dirname, '../../resources/app-extensions'),
       () => opts.emit('extensions:changed', null), () => opts.emit('capabilities:changed', null))
 
@@ -226,6 +238,7 @@ export class Core {
     await this.idle()
     this.extensions.clear()
     if (this.scheduleTimer) clearInterval(this.scheduleTimer)
+    await this.activity.close()
     await this.ticking
     await this.jobs.stop()
     await this.agent.reset()
@@ -241,9 +254,11 @@ export class Core {
       await this.extensions.reload()
       this.vault.startWatching()
       await this.settings.setVaultPath(opened.path)
+      await this.activity.open()
       this.jobs.start()
       this.maintenance.reset()
     } catch (error) {
+      await this.activity.close()
       this.state.close(); this.index.close(); await this.vault.close()
       throw error
     }
@@ -254,8 +269,11 @@ export class Core {
       if (checking) return
       checking = true
       this.ticking = (async () => {
-        await this.daily.tick().catch((e) => console.warn('[core] 日总结定时检查出错：', e instanceof Error ? e.message : e))
-        await this.maintenance.tick().catch((e) => console.warn('[core] 系统维护出错：', e instanceof Error ? e.message : e))
+        const activity = this.activity.tick()
+        try {
+          await this.daily.tick().catch((e) => console.warn('[core] 日总结定时检查出错：', e instanceof Error ? e.message : e))
+          await this.maintenance.tick().catch((e) => console.warn('[core] 系统维护出错：', e instanceof Error ? e.message : e))
+        } finally { await activity }
       })().finally(() => { checking = false })
     }
     this.scheduleTimer = setInterval(tick, 60_000)
@@ -454,6 +472,7 @@ export class Core {
   private async disposeCurrentVault(): Promise<void> {
     if (this.scheduleTimer) clearInterval(this.scheduleTimer)
     this.scheduleTimer = null
+    await this.activity.close()
     await this.ticking
     await this.jobs.stop()
     await this.agent.reset()

@@ -290,6 +290,7 @@ describe('工作总结的完成前核对流程', () => {
     expect(result.error).toBeUndefined()
     expect(result.toolCalls?.every(call => call.ok)).toBe(true)
     expect(result.toolCalls?.map(call => call.name)).toEqual(['use_skill', 'read', 'app_manage', 'read', 'app_manage', 'read'])
+    expect(result.toolCalls?.filter(call => call.name === 'app_manage').every(call => call.summary.startsWith('保存工作报告'))).toBe(true)
     expect(result.toolCalls![3]!.output).not.toContain('## 明日计划')
     expect(result.toolCalls![5]!.output).toContain('## 明日计划')
     expect(result.toolCalls![5]!.output).toContain('暂不归因到具体O/K')

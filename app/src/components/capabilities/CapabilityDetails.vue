@@ -4,7 +4,7 @@ import { missingSkillTools } from '@shared/capabilities'
 import { AlertCircle, ChevronRight, Sparkles } from 'lucide-vue-next'
 import { useCapabilitiesStore } from '@/stores/capabilities'
 import type { CapabilityPage } from '@/capabilities/model'
-import { agentIcon, agentSource, skillSource, toolIcon } from '@/capabilities/presentation'
+import { agentIcon, agentSource, skillSource, skillTaskBindings, toolIcon } from '@/capabilities/presentation'
 import { t } from '@/strings'
 import CapabilityHeader from './CapabilityHeader.vue'
 import CapabilityLinks from './CapabilityLinks.vue'
@@ -15,6 +15,7 @@ const cap = useCapabilitiesStore()
 const c = t.capabilities
 const agent = computed(() => kind === 'agents' ? cap.agents.find(entry => entry.id === id) : undefined)
 const skill = computed(() => kind === 'skills' ? cap.skills.find(entry => entry.id === id) : undefined)
+const tasks = computed(() => skill.value ? skillTaskBindings(cap.catalog, id) : [])
 const tool = computed(() => kind === 'tools' ? cap.catalog?.tools.find(entry => entry.id === id) : undefined)
 const item = computed(() => agent.value ?? skill.value ?? tool.value)
 const title = computed(() => agent.value?.name ?? skill.value?.title ?? tool.value?.title ?? '')
@@ -24,12 +25,15 @@ const problems = computed(() => {
   if (!skill.value) return []
   const allTools = cap.catalog?.tools.filter(tool => !tool.loader && tool.enabled).map(tool => tool.id) ?? []
   const missing = missingSkillTools(skill.value, allTools)
-  return missing.length ? [c.missingTools(skill.value.title, missing.join('、'))] : []
+  const bindingIssues = tasks.value.flatMap(binding => binding.issues)
+  return [...new Set([...(missing.length ? [c.missingTools(skill.value.title, missing.join('、'))] : []), ...bindingIssues])]
 })
 const status = computed(() => tool.value ? !tool.value.enabled ? c.disabled : tool.value.access === 'loader' ? c.filters.loader : tool.value.access === 'write' ? c.writable : c.readonly : !(agent.value ?? skill.value)?.enabled ? c.disabled : problems.value.length ? c.needsAttention : c.enabled)
 const tone = computed(() => tool.value || !(agent.value ?? skill.value)?.enabled ? 'muted' : problems.value.length ? 'warning' : 'success')
 const users = computed(() => cap.agents.filter(entry => kind === 'skills' ? entry.skillIds.includes(id) : tool.value?.loader ? entry.skillIds.length > 0 : entry.toolIds.includes(id)))
 const userLinks = computed(() => users.value.map(entry => ({ id: entry.id, title: entry.name, description: entry.description, icon: agentIcon(entry.id) })))
+const dependentSkills = computed(() => !tool.value ? [] : cap.skills.filter(entry => entry.requiredTools?.includes(id))
+  .map(entry => ({ id: entry.id, title: entry.title, description: entry.description, icon: Sparkles, warning: entry.enabled ? undefined : c.disabled })))
 const skillLinks = computed(() => (agent.value?.skillIds ?? []).map(skillId => {
   const entry = cap.skills.find(s => s.id === skillId)
   return { id: skillId, title: entry?.title ?? skillId, description: entry?.description ?? c.missingSkill, icon: Sparkles, warning: !entry ? c.missingBinding : !entry.enabled ? c.disabled : undefined }
@@ -51,6 +55,10 @@ const accessScope = computed(() => tool.value?.id === 'calculator' ? c.calculato
       <details class="cap-disclosure" data-testid="cap-source-config"><summary><ChevronRight :size="13" />{{ c.sourceConfig }}</summary><dl class="cap-metadata"><dt>{{ c.source }}</dt><dd>{{ source }}</dd><dt>{{ c.identifier }}</dt><dd><code>{{ agent.id }}</code></dd><dt>{{ c.modelPolicy }}</dt><dd>{{ c.globalModel }}</dd></dl><details v-if="agent.id === 'default'" class="cap-disclosure"><summary><ChevronRight :size="13" />{{ c.systemPrompt }}</summary><pre class="cap-code selectable">{{ cap.catalog?.prompt }}</pre></details></details>
     </template>
     <template v-else-if="skill">
+      <section v-if="tasks.length" class="cap-section" data-testid="cap-skill-task-bindings">
+        <h3>{{ c.taskBindings }}</h3>
+        <p class="cap-section-text">{{ tasks.map(binding => c.taskLabels[binding.task]).join('、') }}</p>
+      </section>
       <ul v-if="skill.warnings?.length || skill.manualOnly" class="cap-skill-warnings" data-testid="cap-skill-warnings">
         <li v-if="skill.manualOnly">{{ c.manualSkill }}</li>
         <li v-for="warning in skill.warnings" :key="warning">{{ warning }}</li>
@@ -64,6 +72,10 @@ const accessScope = computed(() => tool.value?.id === 'calculator' ? c.calculato
       <p class="cap-section-caption">{{ c.toolConfigurationHint }}</p>
       <section class="cap-section"><h3>{{ c.accessScope }}</h3><div class="cap-instruction selectable">{{ accessScope }}</div></section>
       <section class="cap-section"><h3>{{ c.output }}</h3><p class="cap-section-text selectable">{{ output }}</p></section>
+      <section v-if="dependentSkills.length" class="cap-section" data-testid="cap-tool-dependencies">
+        <h3>{{ c.dependentSkills }}</h3>
+        <CapabilityLinks :items="dependentSkills" @open="emit('open', 'skills', $event)" />
+      </section>
       <section class="cap-section"><h3>{{ c.usedBy }}<span class="cap-count">{{ users.length }}</span></h3><CapabilityLinks v-if="users.length" :items="userLinks" @open="emit('open', 'agents', $event)" /><p v-else class="small muted">{{ c.noUsers }}</p></section>
       <details class="cap-disclosure" data-testid="cap-tool-parameters"><summary><ChevronRight :size="13" />{{ c.toolParameters }}</summary><dl class="cap-metadata"><dt>{{ c.identifier }}</dt><dd><code>{{ tool.id }}</code></dd><dt>{{ c.source }}</dt><dd>{{ c.toolListHint }}</dd></dl><pre class="cap-code selectable">{{ tool.parameters }}</pre></details>
     </template>

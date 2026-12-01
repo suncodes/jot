@@ -3,7 +3,7 @@ name: work-report
 description: 根据工作草稿、工程日志和正式报告生成或更新工作日报、周报、月报及 OKR 进展，直接保存正式报告。
 required_tools: [read, find_files, list_directory, app_help, app_manage]
 ---
-# 工作总结
+# 保存正式报告
 
 先确定报告类型、日期和用户材料范围，再加载对应规则。默认简体中文，面向主管说明事实、结果和下一步。
 

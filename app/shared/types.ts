@@ -137,7 +137,7 @@ export interface ModelTestResult {
   message?: string
 }
 
-export type JobType = 'classify' | 'summarize-file' | 'daily' | 'reindex' | 'find-synonyms'
+export type JobType = 'classify' | 'summarize-file' | 'daily' | 'reindex' | 'find-synonyms' | 'activity-summary'
 export type JobState = 'queued' | 'running' | 'waiting-model' | 'failed' | 'done' | 'cancelled'
 
 export interface AiExecution {

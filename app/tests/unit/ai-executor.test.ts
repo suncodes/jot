@@ -49,7 +49,7 @@ describe('U4 共用执行器与日总结', () => {
     expect(info.execution?.reasoning).not.toHaveProperty('reported')
     const task = app.fake.requests.find(req => !isAgentRequest(req))!
     expect(task.reasoning_effort).toBe('high')
-    expect(JSON.stringify(task.messages[0])).toContain('每日回顾')
+    expect(JSON.stringify(task.messages[0])).toContain('生成日总结')
     expect(JSON.stringify(task.messages)).not.toContain('私人回答')
     expect(JSON.stringify(task.messages)).toContain('用户讨论（不代表完成）')
     expect((task.tools as { function: { name: string } }[]).map(tool => tool.function.name)).toEqual(['use_skill'])

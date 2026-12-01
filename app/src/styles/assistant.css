@@ -148,7 +148,6 @@
 .agent-panel-content .option-row small { display: block; margin-top: 3px; font-size: 10px; color: var(--text-muted); line-height: 1.6; }
 .agent-panel-content .option-row > svg:last-child { color: var(--accent); }
 .agent-panel-content .option-row > svg:last-child { width: 14px; height: 14px; }
-.agent-panel-content .option-row code { color: var(--text-faint); font-size: 9px; font-weight: 400; font-family: Consolas, monospace; }
 .agent-panel-content .option-row:disabled { opacity: .55; }
 .agent-panel-content .option-badge { font-size: 9px; color: var(--text-faint); margin-left: auto; }
 .agent-panel-content .popover-footer { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--text-muted); padding: 12px 9px 5px; border-top: 1px solid var(--border); margin-top: 6px; }

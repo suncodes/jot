@@ -33,7 +33,7 @@ test('U5候选包：四类技能资源、三类实际后台任务及全局档位
     await expect(page.getByTestId('shell')).toBeVisible()
     await callOnPage(page, 'settings:set', { ...modelSettings({ baseUrl: fake.baseUrl, model: 'packed-u5', apiKey: 'fake', reasoningEffort: 'high' }, await callOnPage(page, 'settings:get', undefined)), daily: { enabled: false }, classify: { enabled: false } })
     const catalog = await callOnPage(page, 'capabilities:catalog', undefined)
-    expect(catalog.taskBindings).toHaveLength(4)
+    expect(catalog.taskBindings).toHaveLength(5)
     expect(catalog.taskBindings.every(binding => binding.issues.length === 0)).toBe(true)
     const external = path.join(work, '材料.txt'); fs.writeFileSync(external, '原件采用接口甲')
     const source = (await callOnPage(page, 'files:import', { paths: [external] })).imported[0]!

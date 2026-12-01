@@ -33,7 +33,7 @@ describe('能力目录只读查看', () => {
   it('读取本库改动、外部技能和诊断；不改写文件或伪造已知依赖', async () => {
     const dir = temp()
     const original = fs.readFileSync(path.resolve(import.meta.dirname, '../../resources/plugins/work-review/skills/weekly-report/SKILL.md'), 'utf8')
-    write(dir, 'weekly-report', original.replace('# 写周报', '# 自定义周报'))
+    write(dir, 'weekly-report', original.replace('# 起草周报', '# 自定义周报'))
     write(dir, 'custom', '---\nname: custom\ndescription: 自定义用途\nrequired_tools: [search]\n---\n# 阅读回顾\n按原文整理。')
     write(dir, 'broken', '---\nname: [\n---\n正文')
     write(dir, 'empty', '---\ndescription: 只有用途\n---\n')

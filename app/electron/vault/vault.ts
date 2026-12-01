@@ -310,12 +310,15 @@ export class VaultService {
   }
 
   /** 用户从系统保存窗口选择库内目标时，导出仍遵守库写入边界。 */
-  async writeExport(rel: string, text: string): Promise<void> {
+  async writeExport(rel: string, text: string, expectedHash?: string | null): Promise<void> {
     this.assertWritable(rel, 'user', 'file')
     if (!/\.(md|jsonl)$/i.test(rel)) throw new JotError('INVALID_INPUT', '不支持的导出格式')
     const absolute = this.abs(rel)
     const previous = await fs.promises.lstat(absolute).catch(error => { if (error.code === 'ENOENT') return null; throw error })
     if (previous?.isSymbolicLink() || previous && !previous.isFile()) throw new JotError('INVALID_INPUT', '请选择普通文件作为导出目标')
+    if (expectedHash !== undefined && (previous ? await this.hashAbsolute(absolute) : null) !== expectedHash) {
+      throw new JotError('CONFLICT', '文件已经在别处被修改')
+    }
     await writeFileAtomic(absolute, text)
     this.notifyChanges({ kind: previous ? 'change' : 'add', path: normalizeRel(rel) })
   }

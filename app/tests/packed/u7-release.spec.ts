@@ -47,7 +47,7 @@ test('U7发布包：完整能力资源、建库捕获、助手写入、四类后
     await callOnPage(page, 'settings:set', { ...modelSettings({ baseUrl: fake.baseUrl, model: 'u7-release', apiKey: 'release-fake-secret', contextWindow: 65536, reasoningEffort: 'high' }, await callOnPage(page, 'settings:get', undefined)), daily: { enabled: false }, classify: { enabled: true } })
     const catalog = await callOnPage(page, 'capabilities:catalog', undefined)
     expect(catalog.agents.map(agent => agent.id)).toEqual(['default'])
-    expect(catalog.tools).toHaveLength(18); expect(catalog.skills).toHaveLength(9)
+    expect(catalog.tools).toHaveLength(18); expect(catalog.skills).toHaveLength(10)
     expect(catalog.plugins.every(plugin => plugin.enabled && !plugin.issues.length)).toBe(true)
     for (const skill of catalog.skills) {
       expect((await callOnPage(page, 'capabilities:readResource', { owner: 'skill', id: skill.id, path: 'SKILL.md' })).length).toBeGreaterThan(50)

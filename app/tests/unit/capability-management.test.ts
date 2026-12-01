@@ -35,7 +35,7 @@ describe('U3 能力自管理', () => {
   it('完整新配置与任务诊断；旧字段不回填，工具来源和启停真实展示', async () => {
     const catalog = await app.call('capabilities:catalog', undefined)
     expect(catalog.tools.every(tool => tool.enabled && tool.source === 'builtin')).toBe(true)
-    expect(catalog.taskBindings).toHaveLength(4)
+    expect(catalog.taskBindings).toHaveLength(5)
     expect(catalog.taskBindings.find(binding => binding.task === 'daily')?.issues).toEqual([])
     expect(catalog.taskBindings.every(binding => !binding.issues.length)).toBe(true)
     const fresh = await app.core.vault.getAssistantConfiguration()

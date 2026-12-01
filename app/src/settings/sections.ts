@@ -1,6 +1,6 @@
 import { t } from '@/strings'
 
-export const SETTINGS_SECTIONS = ['vault', 'appearance', 'model', 'capture', 'shortcuts', 'extensions', 'storage', 'about'] as const
+export const SETTINGS_SECTIONS = ['vault', 'appearance', 'model', 'capture', 'activity', 'shortcuts', 'extensions', 'storage', 'about'] as const
 export type SettingsSection = typeof SETTINGS_SECTIONS[number]
 
 export function settingsSections(query: string): SettingsSection[] {

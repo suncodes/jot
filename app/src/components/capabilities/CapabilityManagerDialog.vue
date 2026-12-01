@@ -23,7 +23,12 @@ const bundled = computed(() => owner === 'plugin' ? cap.catalog?.plugins.find(pl
 const dirty = computed(() => mode === 'resources' ? !bundled.value && resourceValue() !== resourceBaseline.value : formValue() !== baseline.value)
 const title = computed(() => confirmation.value === 'discard' ? c.discardTitle : confirmation.value === 'delete' ? c.deleteResource
   : mode === 'tasks' ? c.taskBindings : mode === 'resources' ? c.resources : mode === 'copy' ? c.pluginCopy : id ? c.editPlugin : c.newPlugin)
-const options = computed(() => cap.skills.filter(skill => skill.enabled).map(skill => ({ value: skill.id, label: skill.title + ' · ' + skill.id })))
+const options = computed(() => {
+  const enabled = cap.skills.filter(skill => skill.enabled)
+  return enabled.map(skill => ({
+    value: skill.id, label: enabled.some(other => other.id !== skill.id && other.title === skill.title) ? skill.title + ' · ' + skill.id : skill.title,
+  }))
+})
 
 function taskProblems(task: typeof AI_TASK_KINDS[number]): string[] {
   const skill = cap.skills.find(skill => skill.id === tasks[task])
@@ -99,7 +104,7 @@ async function save(remove = false): Promise<void> {
       <template v-if="mode === 'tasks'">
         <p class="cap-field-hint">{{ c.taskBindingHint }}</p>
         <label v-for="task in AI_TASK_KINDS" :key="task" class="cap-field">{{ c.taskLabels[task] }}
-          <AppSelect v-model="tasks[task]" :options="[{ value: tasks[task], label: options.find(option => option.value === tasks[task])?.label ?? tasks[task] }, ...options.filter(option => option.value !== tasks[task])]" :label="c.taskLabels[task]" :data-testid="'cap-task-' + task" />
+          <AppSelect v-model="tasks[task]" :options="[{ value: tasks[task], label: options.find(option => option.value === tasks[task])?.label ?? cap.skills.find(skill => skill.id === tasks[task])?.title ?? tasks[task] }, ...options.filter(option => option.value !== tasks[task])]" :label="c.taskLabels[task]" :data-testid="'cap-task-' + task" />
           <small v-if="taskProblems(task).length" class="cap-field-error">{{ taskProblems(task).join('；') }}</small>
         </label>
       </template>

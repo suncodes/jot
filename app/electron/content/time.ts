@@ -1,6 +1,7 @@
 import type { ContentScope } from '@shared/storage'
 import type { DocMeta, TimelineEntry } from '@shared/types'
 import { activityDay, optionalActivityTime } from '../util/time'
+import { isActivityDocument } from '@shared/activity'
 
 export interface DateCandidate { basis: TimelineEntry['basis']; time: string; end?: string }
 /** 当前文件只能提供发生时间、创建时间和最后修改时间，不还原过去的修改记录。 */
@@ -8,6 +9,7 @@ export function dateCandidates(doc: DocMeta): DateCandidate[] {
   if (doc.type === 'daily' || doc.type === 'source-summary') return []
   const created = optionalActivityTime(doc.created)
   const occurred = optionalActivityTime(doc.occurredAt)
+  if (isActivityDocument(doc.properties)) return occurred ? [{ basis: 'occurred', time: occurred }] : []
   const start = optionalActivityTime(doc.start)
   const end = optionalActivityTime(doc.end)
   if (doc.type === 'log') return start

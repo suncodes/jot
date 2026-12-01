@@ -12,6 +12,7 @@ import AppSelect from '@/components/AppSelect.vue'
 import TimePicker from '@/components/TimePicker.vue'
 import ExtensionsSettings from '@/components/settings/ExtensionsSettings.vue'
 import ShortcutsSettings from '@/components/settings/ShortcutsSettings.vue'
+import ActivitySettings from '@/components/settings/ActivitySettings.vue'
 import '@/styles/settings.css'
 
 const app = useAppStore(), toasts = useToastsStore()
@@ -66,6 +67,7 @@ function setCloseBehavior(closeBehavior: Settings['window']['closeBehavior']): v
     </div>
     <ShortcutsSettings v-show="page === 'shortcuts'" :active="app.showSettings && page === 'shortcuts'" />
     <ExtensionsSettings v-show="page === 'extensions'" :active="app.showSettings && page === 'extensions'" />
+    <ActivitySettings v-if="app.showSettings && page === 'activity'" />
     <div v-show="page === 'storage'" data-testid="settings-page-storage">
       <section class="settings-card"><h3>{{ t.settings.rebuildIndex }}</h3><div class="settings-actions"><button :disabled="rebuilding" data-testid="settings-rebuild" @click="rebuild">{{ rebuilding ? t.settings.rebuilding : t.settings.rebuildIndex }}</button><span class="small muted">{{ t.settings.rebuildHint }}</span></div></section>
       <section class="settings-card"><h3>{{ t.settings.groupJobs }}</h3><div class="settings-actions"><button data-testid="settings-jobs" @click="app.showJobs = true">{{ t.settings.viewJobs }}</button><span class="small muted">{{ t.jobs.processing(app.jobs.running + app.jobs.queued) }}<template v-if="app.jobs.failed">，{{ t.jobs.failed(app.jobs.failed) }}</template></span></div></section>

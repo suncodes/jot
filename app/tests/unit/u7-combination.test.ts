@@ -85,7 +85,7 @@ describe('U7 通用助手交付组合', () => {
     const catalog = await app.call('capabilities:catalog', undefined)
     expect(catalog.agents.map(agent => agent.id)).toEqual(['default'])
     expect(catalog.tools).toHaveLength(18)
-    expect(catalog.skills).toHaveLength(9)
+    expect(catalog.skills).toHaveLength(10)
     expect(catalog.taskBindings.every(binding => !binding.issues.length)).toBe(true)
   })
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, ArrowLeft, Bot, FolderOpen, Info, Keyboard, NotebookPen, Puzzle, Search, SunMoon } from 'lucide-vue-next'
+import { Activity, ArrowLeft, Bot, FolderOpen, Info, Keyboard, NotebookPen, Puzzle, Search, SunMoon, Terminal } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { settingsSections } from '@/settings/sections'
@@ -7,7 +7,7 @@ import { t } from '@/strings'
 const app = useAppStore()
 const query = ref('')
 const sections = computed(() => settingsSections(query.value))
-const icons = { vault: FolderOpen, appearance: SunMoon, model: Bot, capture: NotebookPen, shortcuts: Keyboard, extensions: Puzzle, storage: Activity, about: Info }
+const icons = { vault: FolderOpen, appearance: SunMoon, model: Bot, capture: NotebookPen, activity: Terminal, shortcuts: Keyboard, extensions: Puzzle, storage: Activity, about: Info }
 </script>
 <template>
   <div class="settings-sidebar" data-testid="settings-sidebar">

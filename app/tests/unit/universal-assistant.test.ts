@@ -22,6 +22,7 @@ describe('U1 通用助手和目标配置', () => {
     expect(DEFAULT_TASK_SKILLS).toEqual({
       daily: 'jot-core:daily-review', 'summarize-file': 'jot-core:source-summary',
       classify: 'jot-core:content-organize', 'find-synonyms': 'jot-core:term-organize',
+      'activity-summary': 'jot-core:activity-summary',
     })
     expect(fs.existsSync(app.file('.jot/assistant.json'))).toBe(false)
     expect(app.fake.requests).toHaveLength(0)
@@ -92,6 +93,9 @@ describe('U1 通用助手和目标配置', () => {
   it('新配置严格要求完整字段，不读取旧格式回填或覆盖；任务引用必须是有效技能标识', async () => {
     const fresh = createAssistantConfiguration()
     expect(assistantConfiguration.safeParse(fresh).success).toBe(true)
+    const { 'activity-summary': defaultActivitySkill, ...oldTasks } = fresh.taskSkills
+    const legacy = { ...fresh, taskSkills: { ...oldTasks, classify: 'my-existing-classifier' } }
+    expect(assistantConfiguration.parse(legacy).taskSkills).toEqual({ ...legacy.taskSkills, 'activity-summary': defaultActivitySkill })
     for (const invalid of [
       { agents: [], disabledSkillIds: [], enabledVaultPluginIds: [], disabledBundledPluginIds: [] },
       { ...fresh, taskSkills: {} },

@@ -161,6 +161,7 @@ async function bootstrap(): Promise<void> {
   // 自动化测试用：指定软件认为的当前时间（之后照常往前走），这样不用真的等到晚上九点半
   const testNow = process.env.JOT_USER_DATA && process.env.JOT_TEST_NOW ? Date.parse(process.env.JOT_TEST_NOW) : NaN
   const startedAt = Date.now()
+  const activityFixtureHome = process.env.JOT_USER_DATA && process.env.JOT_TEST_ACTIVITY_HOME
   const core = new Core({
     now: Number.isNaN(testNow) ? undefined : () => new Date(testNow + (Date.now() - startedAt)),
     userDataDir: app.getPath('userData'),
@@ -170,6 +171,10 @@ async function bootstrap(): Promise<void> {
     devModel: isDev ? loadDevModelDefaults(path.resolve(appRoot, '..')) : null,
     emit: send,
     systemDarkMode: () => nativeTheme.shouldUseDarkColors,
+    ...(activityFixtureHome ? {
+      activityDiscovery: { home: path.resolve(activityFixtureHome), env: {}, wsl: false },
+      activityTraceEnv: { GIT_CONFIG_GLOBAL: path.join(app.getPath('userData'), 'test-gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
+    } : {}),
   })
   await core.init()
   closeBehavior = core.settings.get().window.closeBehavior
@@ -182,8 +187,8 @@ async function bootstrap(): Promise<void> {
       return result.canceled ? null : result.filePaths
     },
     async pickDirectory(purpose) {
-      const properties: Electron.OpenDialogOptions['properties'] = purpose ? ['openDirectory'] : ['openDirectory', 'createDirectory']
-      const options = { title: purpose === 'plugin' ? '选择包含 plugin.json 的插件目录' : purpose === 'skill' ? '选择包含 SKILL.md 的技能目录' : purpose === 'extension' ? '选择包含 extension.json 的应用插件目录' : '选择库的位置', properties }
+      const properties: Electron.OpenDialogOptions['properties'] = !purpose || purpose === 'activity-trace' ? ['openDirectory', 'createDirectory'] : ['openDirectory']
+      const options = { title: purpose === 'plugin' ? '选择包含 plugin.json 的插件目录' : purpose === 'skill' ? '选择包含 SKILL.md 的技能目录' : purpose === 'extension' ? '选择包含 extension.json 的应用插件目录' : purpose === 'activity-trace' ? '选择 Git Trace2 日志目录' : '选择库的位置', properties }
       const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
       return r.canceled ? null : (r.filePaths[0] ?? null)
     },

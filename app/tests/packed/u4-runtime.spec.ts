@@ -12,7 +12,7 @@ import { localDay } from '../../electron/util/time'
 test('U4候选包：实际插件资源、推理请求、日总结保存和重启保留', async () => {
   const exe = path.resolve(process.env.JOT_PACKED_EXE ?? '')
   expect(fs.existsSync(exe)).toBe(true)
-  expect(fs.readFileSync(path.join(path.dirname(exe), 'resources/plugins/jot-core/skills/daily-review/SKILL.md'), 'utf8')).toContain('每日回顾')
+  expect(fs.readFileSync(path.join(path.dirname(exe), 'resources/plugins/jot-core/skills/daily-review/SKILL.md'), 'utf8')).toContain('生成日总结')
   const fake = await startFakeLlm(() => JSON.stringify({ oneLine: '你完成了候选包验证', done: ['完成验证'], highlights: [], followUps: [] }))
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'jot-u4-packed-data-'))
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'jot-u4-packed-work-')), vault = path.join(work, '库')

@@ -8,6 +8,7 @@ import type { DatabaseMaintenance, StorageUsage, TemporaryCleanup } from './main
 import type { AssistantContext, RunRecord } from './assistant'
 import type { ConversationExportFormat } from './conversation-export'
 import type { CompactionThreshold, ResolvedModelBudget } from './model-budget'
+import type { ActivitySettings, ActivityStatus } from './activity'
 // IPC 契约：通道名、参数类型、返回类型。见 docs/architecture.md。
 // 新增通道时：在这里加类型，在 electron/ipc/schemas.ts 加参数校验，在 electron/ipc/handlers.ts 里实现。
 
@@ -19,6 +20,13 @@ import type {
 } from './types'
 
 export interface IpcContract {
+  'activity:status': { args: void; result: ActivityStatus }
+  'activity:refresh': { args: { distribution?: string }; result: ActivityStatus }
+  'activity:set': { args: Partial<ActivitySettings>; result: ActivityStatus }
+  'activity:setRepository': { args: { id: string; ignored: boolean }; result: ActivityStatus }
+  'activity:run': { args: void; result: ActivityStatus }
+  'activity:summarize': { args: { date: string }; result: { count: number } }
+  'activity:pickTraceDirectory': { args: void; result: string | null }
   'library:pins': { args: void; result: import('./files').LibraryPin[] }
   'library:setPinned': { args: { path: string; kind: 'file' | 'folder'; pinned: boolean }; result: import('./files').LibraryPin[] }
   'library:reorderPin': { args: { path: string; direction: 'up' | 'down' }; result: import('./files').LibraryPin[] }
@@ -173,6 +181,7 @@ export type Ret<K extends Channel> = IpcContract[K]['result']
 
 /** 主进程推送给界面的事件 */
 export interface EventContract {
+  'activity:changed': null
   'library:pinsChanged': null
   'commands:changed': null
   'extensions:changed': null
@@ -195,6 +204,7 @@ export interface EventContract {
 export type EventName = keyof EventContract
 
 export const CHANNELS: readonly Channel[] = [
+  'activity:status', 'activity:refresh', 'activity:set', 'activity:setRepository', 'activity:run', 'activity:summarize', 'activity:pickTraceDirectory',
   'library:pins', 'library:setPinned', 'library:reorderPin',
   'commands:list', 'commands:execute', 'extensions:configuration', 'extensions:catalog', 'extensions:previewImport', 'extensions:confirmImport', 'extensions:cancelImport', 'extensions:setEnabled', 'extensions:saveProfile', 'extensions:removeProfile', 'extensions:uninstall', 'extensions:readTemplate', 'extensions:copyTemplate', 'extensions:previewDateNote', 'extensions:previewWorkReport', 'shortcuts:get', 'shortcuts:set',
   'extensions:previewAiPlugin', 'extensions:confirmAiPlugin', 'extensions:cancelAiPlugin',
@@ -218,7 +228,7 @@ export const CHANNELS: readonly Channel[] = [
   'settings:get', 'settings:set', 'settings:discoverModels', 'settings:testModel', 'settings:modelBudget', 'settings:reasoning',
 ]
 
-export const EVENTS: readonly EventName[] = ['library:pinsChanged', 'commands:changed', 'extensions:changed', 'storage:changed', 'vault:changed', 'doc:updated', 'inbox:count', 'jobs:updated', 'files:changed', 'agent:event', 'agent:changed', 'taxonomy:changed', 'settings:changed', 'capabilities:changed', 'model:status', 'capture:shown', 'hotkey:conflict']
+export const EVENTS: readonly EventName[] = ['activity:changed', 'library:pinsChanged', 'commands:changed', 'extensions:changed', 'storage:changed', 'vault:changed', 'doc:updated', 'inbox:count', 'jobs:updated', 'files:changed', 'agent:event', 'agent:changed', 'taxonomy:changed', 'settings:changed', 'capabilities:changed', 'model:status', 'capture:shown', 'hotkey:conflict']
 
 /** 预加载脚本暴露给界面的接口（window.jot） */
 export interface JotBridge {

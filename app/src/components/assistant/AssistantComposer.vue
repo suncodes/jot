@@ -8,6 +8,7 @@ import { call } from '@/api'
 import AssistantReferences from './AssistantReferences.vue'
 import AssistantModelPicker from './AssistantModelPicker.vue'
 import { useCapabilitiesStore } from '@/stores/capabilities'
+import { skillUsage } from '@/capabilities/presentation'
 import { useEditorContextStore } from '@/stores/editorContext'
 import { CAPABILITIES_TAB, useTabsStore } from '@/stores/tabs'
 
@@ -79,7 +80,11 @@ async function search(): Promise<void> {
   if (!mode.value || mode.value === 'agents') return
   const q = (token.value?.query ?? query.value).trim().toLowerCase()
   if (mode.value === 'skills') {
-    options.value = boundSkills.value.filter(s => (s.name + s.title + s.description).toLowerCase().includes(q)).map(s => ({ id: s.id, title: s.title, detail: s.description, skill: s.id }))
+    options.value = boundSkills.value.flatMap(skill => {
+      const usage = skillUsage(cap.catalog, skill.id)
+      if (![skill.id, skill.title, skill.description, usage].join(' ').toLowerCase().includes(q)) return []
+      return [{ id: skill.id, title: skill.title, detail: [usage, skill.description].filter(Boolean).join(' · '), skill: skill.id }]
+    })
     return
   }
   waiting.value = true
@@ -200,9 +205,9 @@ defineExpose({ focus: () => box.value?.focus() })
       </div>
       <div v-else :id="listId" role="listbox" :aria-label="mode === 'references' ? c.mention : c.chooseSkill" data-testid="agent-candidates">
         <p v-if="waiting || pickerError || !options.length" class="assistant-empty-options">{{ waiting ? c.searching : pickerError || c.noCandidates }}</p>
-        <button v-for="(option, index) in options" :id="listId + '-' + index" :key="option.id" class="ghost option-row" :class="{ active: index === active }" role="option" :data-path="option.reference?.value" :data-kind="option.reference?.kind" :aria-selected="index === active" @mousedown.prevent @click="pick(option)">
+        <button v-for="(option, index) in options" :id="listId + '-' + index" :key="option.id" class="ghost option-row" :class="{ active: index === active }" role="option" :data-path="option.reference?.value" :data-kind="option.reference?.kind" :title="option.skill ? option.title + ' · ' + option.skill : option.title" :aria-selected="index === active" @mousedown.prevent @click="pick(option)">
           <span class="option-mark"><Sparkles v-if="option.skill" :size="17" /><Folder v-else-if="option.reference?.kind === 'folder'" :size="17" /><FileText v-else :size="17" /></span>
-          <span class="option-copy"><strong>{{ option.title }}<code v-if="option.skill">{{ token?.symbol }}{{ cap.skills.find(s => s.id === option.skill)?.id }}</code><span v-else class="option-type">{{ option.reference?.kind === 'folder' ? c.folderReference : c.fileReference }}</span></strong><small>{{ option.detail }}</small></span><Check v-if="option.reference && context.references.some(r => r.kind === option.reference!.kind && r.value === option.reference!.value)" :size="14" />
+          <span class="option-copy"><strong>{{ option.title }}<span v-if="option.reference" class="option-type">{{ option.reference.kind === 'folder' ? c.folderReference : c.fileReference }}</span></strong><small>{{ option.detail }}</small></span><Check v-if="option.reference && context.references.some(r => r.kind === option.reference!.kind && r.value === option.reference!.value)" :size="14" />
         </button>
       </div>
       <button v-if="mode === 'agents'" class="ghost popover-footer" data-testid="agent-manage" @click="manage"><Settings :size="13" />{{ c.manageAgents }}<ArrowUpRight :size="13" /></button>

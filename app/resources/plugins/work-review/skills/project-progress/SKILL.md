@@ -4,7 +4,7 @@ description: 整理某个项目的进展。用户问项目现状、近期进展�
 required_tools: [list_directory, search, timeline, read]
 ---
 
-# 整理项目进展
+# 回顾项目进展
 
 1. 先用 list_directory 确认用户说的项目对应哪个 content 目录。
 2. 用 search 的 directory 参数查询该目录。时间线中的资料更新只作为阅读线索。

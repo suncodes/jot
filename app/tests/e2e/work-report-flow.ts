@@ -70,7 +70,7 @@ async function generate(page: Page, fake: FakeLlm, request: WorkReportRequest, m
   const input = page.getByTestId('agent-input')
   const previous = await page.getByTestId('agent-answer').count()
   await input.fill('$work-report')
-  await page.getByRole('option').filter({ hasText: '工作总结' }).click()
+  await page.getByRole('option').filter({ hasText: '保存正式报告' }).click()
   await input.fill('$' + skillId + ' 生成并保存' + request.kind + '，日期' + request.date + '。'
     + (selected.kind === 'paths' ? '使用以下明确路径：' + JSON.stringify(selected.paths) : '使用已配置的W5工作入口。'))
   await page.getByTestId('agent-send').click()

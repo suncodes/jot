@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import { z } from 'zod'
+import { isActivityDocument } from '@shared/activity'
 import { JotError } from '@shared/result'
 import type { DayView, TimelineEntry } from '@shared/types'
 import type { JobQueue } from '../jobs/queue'
@@ -44,6 +45,7 @@ export class DailyPipeline {
     const entries: TimelineEntry[] = []
     const docs = this.deps.index.allDocs()
     for (const doc of docs) {
+      if (isActivityDocument(doc.properties)) continue
       const path = doc.path
       const candidate = dateCandidates(doc).find(c => overlaps(c, date, date))
       if (!candidate) continue
@@ -163,6 +165,7 @@ export class DailyPipeline {
     const days = new Set<string>()
     const last = new Date(year!, monthNum!, 0).getDate()
     for (const doc of this.deps.index.allDocs()) {
+      if (isActivityDocument(doc.properties)) continue
       for (const candidate of dateCandidates(doc)) {
         for (let d = 1; d <= last; d++) {
           const date = month + '-' + String(d).padStart(2, '0')

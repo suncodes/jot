@@ -203,6 +203,11 @@ export class JobQueue {
     this.set(id, { state: 'cancelled', error: null })
   }
 
+  cancelType(type: JobType): void {
+    const pending = this.db.prepare("SELECT id FROM jobs WHERE type=? AND state IN ('queued','running','waiting-model')").all(type) as { id: string }[]
+    for (const { id } of pending) this.cancel(id)
+  }
+
   /** 模型恢复或设置变了：等待模型的任务立刻重试 */
   kick(): void {
     if (!this.state.isOpen) return

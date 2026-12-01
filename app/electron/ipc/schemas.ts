@@ -17,6 +17,8 @@ const docType = z.enum(['idea', 'log', 'note', 'file', 'source-summary', 'daily'
 const jobState = z.enum(['queued', 'running', 'waiting-model', 'failed', 'done', 'cancelled'])
 const termKind = z.enum(['tag', 'place', 'person'])
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDay, '日期无效')
+const activityId = z.string().regex(/^[0-9a-f]{64}$/)
+const distributionName = z.string().min(1).max(128).regex(/^[^*\-\\/<>:"|?\p{Cc}][^\\/<>:"|?*\p{Cc}]*$/u)
 const eventTime = z.object({
   basis: z.enum(['occurred', 'recorded', 'edited', 'imported']),
   from: day, to: day,
@@ -51,6 +53,17 @@ const material = z.object({ kind: z.enum(['file', 'folder']), value: z.string().
 const assistantContext = z.object({ agentId: z.string().min(1), modelId: modelId.optional(), references: z.array(material).max(30), strict: z.boolean(), skillIds: z.array(z.string()).max(100), reasoningEffort: reasoningEffort.optional(), reasoningModel: z.string().max(1500).optional() }).strict()
 /** 每个通道的参数校验。主进程入口统一校验，不通过返回 INVALID_INPUT。 */
 export const argSchemas: Record<Channel, ZodType> = {
+  'activity:status': none,
+  'activity:refresh': z.object({ distribution: distributionName.optional() }).strict(),
+  'activity:set': z.object({
+    enabled: z.boolean(), intervalMinutes: z.number().int().min(1).max(1440), sourceIds: z.array(activityId).max(128),
+    git: z.boolean(), trace2: z.boolean(), traceDirectory: z.string().trim().min(1).max(1000).nullable(),
+    summary: z.boolean(), modelId: modelId.nullable(), includeDiff: z.boolean(),
+  }).partial().strict(),
+  'activity:setRepository': z.object({ id: activityId, ignored: z.boolean() }).strict(),
+  'activity:run': none,
+  'activity:summarize': z.object({ date: day }).strict(),
+  'activity:pickTraceDirectory': none,
   'commands:list': z.object({ query: z.string().max(200).optional(), availableOnly: z.boolean().default(true) }).strict(),
   'commands:execute': z.object({ id: z.string().max(260).regex(COMMAND_IDENTIFIER) }).strict(),
   'extensions:configuration': none,

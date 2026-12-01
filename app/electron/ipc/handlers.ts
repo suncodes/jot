@@ -10,7 +10,7 @@ import type { Handlers } from './register'
 /** 需要 Electron 才能做的事，由主进程入口提供；测试里用假实现 */
 export interface Platform extends OperationPlatform {
   appInfo(): AppInfo
-  pickDirectory(purpose?: 'skill' | 'plugin' | 'extension'): Promise<string | null>
+  pickDirectory(purpose?: 'skill' | 'plugin' | 'extension' | 'activity-trace'): Promise<string | null>
   hideCapture(): void
   resizeCapture(height: number): void
   openExternal(absPath: string): Promise<void>
@@ -41,6 +41,17 @@ export function createHandlers(core: Core, platform: Platform): Handlers {
   }
   return {
     ...core.operations.handlers,
+    'activity:status': () => core.activity.loadStatus(),
+    'activity:refresh': ({ distribution }) => core.activity.refresh(distribution),
+    'activity:set': input => core.activity.set(input),
+    'activity:setRepository': ({ id, ignored }) => core.activity.setRepository(id, ignored),
+    'activity:run': () => core.activity.run(),
+    'activity:summarize': async ({ date }) => {
+      const generation = vaultGeneration
+      await core.idle()
+      return inCurrentVault(async () => core.activity.summarizeDate(date), generation)
+    },
+    'activity:pickTraceDirectory': () => platform.pickDirectory('activity-trace'),
     'library:pins': () => inCurrentVault(() => core.pins.list()),
     'library:setPinned': input => inCurrentVault(() => core.pins.set(input)),
     'library:reorderPin': ({ path, direction }) => inCurrentVault(() => core.pins.reorder(path, direction)),

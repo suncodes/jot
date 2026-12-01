@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DEFAULT_TASK_SKILLS } from '@shared/ai-tasks'
 import { isSkillName, MAX_SKILL_TEXT_BYTES } from '@shared/capabilities'
 
 export const skillName = z.string().refine(isSkillName, '技能标识须使用小写英文、数字和单个短横线，最多 64 个字符')
@@ -7,6 +8,9 @@ export const skillId = z.string().refine(value => {
   const parts = value.split(':')
   return parts.length <= 2 && parts.every(isSkillName)
 }, '技能标识或插件技能引用无效')
+export const taskBindings = z.object({
+  daily: skillId, 'summarize-file': skillId, classify: skillId, 'find-synonyms': skillId, 'activity-summary': skillId,
+}).strict()
 
 const toolIds = z.array(z.string().trim().min(1)).refine(ids => new Set(ids).size === ids.length, '工具标识重复')
 const instructions = z.string().trim().min(1).max(MAX_SKILL_TEXT_BYTES)
@@ -25,9 +29,7 @@ export const assistantConfiguration = z.object({
   disabledAgentIds: z.array(agentId),
   disabledToolIds: toolIds,
   defaultInstructions: instructions,
-  taskSkills: z.object({
-    daily: skillId, 'summarize-file': skillId, classify: skillId, 'find-synonyms': skillId,
-  }).strict(),
+  taskSkills: taskBindings.extend({ 'activity-summary': skillId.default(DEFAULT_TASK_SKILLS['activity-summary']) }),
   agents: z.array(agentConfiguration),
   disabledSkillIds: z.array(skillId),
   enabledVaultPluginIds: z.array(skillName),
@@ -79,4 +81,3 @@ export const pluginChange = z.discriminatedUnion('action', [
   z.object({ action: z.literal('copy'), id: skillName, targetId: skillName, name: z.string().trim().min(1).max(60), replaceReferences: z.boolean() }).strict(),
   z.object({ action: z.literal('remove'), id: skillName }).strict(),
 ])
-export const taskBindings = z.object({ daily: skillId, 'summarize-file': skillId, classify: skillId, 'find-synonyms': skillId }).strict()

@@ -1,10 +1,10 @@
 ---
 name: skill-manager
-title: 技能管理
+title: 管理技能和插件
 description: 在 Jot 中创建、调整或导入技能与 AI 插件，并核对依赖和实际启用状态。
 required_tools: [app_help, app_manage]
 ---
-# 技能管理
+# 管理技能和插件
 
 通过应用的能力服务操作，不直接改写数据库或安装目录。先调用 app_help 查询 capabilities 分组，再查询本次 operation 的实际参数；app_manage 的返回结果决定是否完成。需要例子时读取 [能力操作](references/actions.md)。
 

@@ -18,7 +18,7 @@ import { isSkillName, missingSkillTools, type AgentConfiguration, type SkillChan
 import type { MenuAction } from '@/utils/objectActions'
 import { t } from '@/strings'
 import { call } from '@/api'
-import { agentIcon, formatRunTime, pageIcons, toolIcon, type CapabilityRow } from '@/capabilities/presentation'
+import { agentIcon, formatRunTime, pageIcons, skillTaskBindings, skillUsage, toolIcon, type CapabilityRow } from '@/capabilities/presentation'
 import '@/styles/capabilities.css'
 
 const { active = true } = defineProps<{ active?: boolean }>()
@@ -50,9 +50,15 @@ const rows = computed<CapabilityRow[]>(() => {
     .map(plugin => ({ id: plugin.id, title: plugin.name, status: !plugin.enabled ? c.disabled : plugin.issues.length ? c.needsAttention : c.enabled,
       tone: !plugin.enabled ? 'muted' : plugin.issues.length ? 'warning' : 'success', icon: pageIcons.plugins }))
   const items = cap.page === 'agents' ? cap.agents.map(item => ({ ...item, title: item.name })) : cap.skills
-  return items.filter(item => (!filter || item.enabled === (filter === 'enabled')) && (!q || (item.title + ' ' + item.description).toLocaleLowerCase().includes(q))).map(item => {
-    const warning = item.enabled && ('requiredTools' in item ? missingSkillTools(item, toolIds.value).length > 0 : cap.problems(item.id).length > 0)
-    return { id: item.id, title: item.title, status: !item.enabled ? c.disabled : warning ? c.needsAttention : c.enabled, tone: !item.enabled ? 'muted' : warning ? 'warning' : 'success', icon: cap.page === 'agents' ? agentIcon(item.id) : pageIcons.skills }
+  return items.flatMap(item => {
+    const skill = 'requiredTools' in item
+    const subtitle = skill ? skillUsage(cap.catalog, item.id) : undefined
+    if (filter && item.enabled !== (filter === 'enabled')) return []
+    if (q && ![item.title, item.id, item.description, subtitle].join(' ').toLocaleLowerCase().includes(q)) return []
+    const warning = item.enabled && (skill
+      ? missingSkillTools(item, toolIds.value).length > 0 || skillTaskBindings(cap.catalog, item.id).some(binding => binding.issues.length > 0)
+      : cap.problems(item.id).length > 0)
+    return [{ id: item.id, title: item.title, subtitle, status: !item.enabled ? c.disabled : warning ? c.needsAttention : c.enabled, tone: !item.enabled ? 'muted' : warning ? 'warning' : 'success', icon: skill ? pageIcons.skills : agentIcon(item.id) }]
   })
 })
 const toolIds = computed(() => cap.catalog?.tools.filter(tool => !tool.loader && tool.enabled).map(tool => tool.id) ?? [])

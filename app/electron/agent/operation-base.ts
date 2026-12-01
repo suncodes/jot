@@ -13,6 +13,7 @@ export interface OperationContext {
 }
 export interface Operation {
   name: string
+  title?: string
   description: string
   schema: z.ZodType
   example: object
@@ -20,8 +21,8 @@ export interface Operation {
   run: (input: never, context: OperationContext) => unknown | Promise<unknown>
 }
 export const operation = <T>(name: string, description: string, schema: z.ZodType<T>, example: z.input<typeof schema>, write: boolean,
-  run: (input: T, context: OperationContext) => unknown | Promise<unknown>): Operation => ({
-  name, description, schema, example: example as object, write, run: run as Operation['run'],
+  run: (input: T, context: OperationContext) => unknown | Promise<unknown>, title?: string): Operation => ({
+  name, title, description, schema, example: example as object, write, run: run as Operation['run'],
 })
 const check = (context: OperationContext) => {
   if (context.signal?.aborted) throw new JotError('CANCELLED', '操作已停止')
