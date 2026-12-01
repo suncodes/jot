@@ -26,7 +26,22 @@ export async function dispatch<K extends Channel>(handlers: Handlers, channel: K
 }
 
 export function registerIpc(ipcMain: IpcMainLike, handlers: Handlers): void {
+  const active = new Set<Promise<unknown>>()
+  let changingLocation = false
   for (const channel of Object.keys(handlers) as Channel[]) {
-    ipcMain.handle(channel, (_event, args) => dispatch(handlers, channel, args))
+    ipcMain.handle(channel, async (_event, args) => {
+      if (changingLocation) return err('CONFLICT', '正在更改笔记库位置，请稍后重试')
+      if (channel === 'vault:changeLocation') {
+        changingLocation = true
+        try {
+          await Promise.allSettled(active)
+          return await dispatch(handlers, channel, args)
+        } finally { changingLocation = false }
+      }
+      const pending = dispatch(handlers, channel, args)
+      active.add(pending)
+      try { return await pending }
+      finally { active.delete(pending) }
+    })
   }
 }

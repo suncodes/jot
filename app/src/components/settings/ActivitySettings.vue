@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { ChevronRight } from 'lucide-vue-next'
 import { ACTIVITY_DIRECTORY, type ActivitySettings, type ActivityStatus } from '@shared/activity'
 import { call, on } from '@/api'
 import { useAppStore } from '@/stores/app'
@@ -207,7 +208,7 @@ watch(() => app.vault.path, async () => {
           </div>
         </template>
         <p v-else class="small muted">{{ a.noDistributions }}</p>
-        <div v-for="group in wslGroups" :key="group.name" class="settings-section">
+        <div v-for="group in wslGroups" :key="group.name" class="activity-wsl-group">
           <h4>{{ group.name }}</h4>
           <ActivitySourceGroup :sources="group.sources" :selected="settings.sourceIds" :busy @select="selectSources" />
         </div>
@@ -239,17 +240,19 @@ watch(() => app.vault.path, async () => {
           {{ status.trace.error ?? (status.trace.active ? a.traceActive : a.tracePending) }}
           <button v-if="status.trace.error && settings.enabled && settings.git" class="ghost" :disabled="busy" @click="update({ trace2: true })">{{ t.common.retry }}</button>
         </p>
-        <details v-if="status.repositories.length">
-          <summary>{{ a.repositories(status.repositories.length) }}</summary>
-          <div v-for="repo in status.repositories" :key="repo.id" class="settings-row activity-toggle">
-            <div class="activity-source" :title="repo.directory">
-              <strong>{{ repo.name }} · {{ repo.environment }}</strong>
-              <span class="small muted">{{ repo.error ?? repo.directory }}</span>
-            </div>
-            <button class="ghost" :disabled="busy" @click="perform(async () => accept(await call('activity:setRepository', { id: repo.id, ignored: !repo.ignored })))">
-              {{ repo.ignored ? a.unignore : a.ignore }}
-            </button>
-          </div>
+        <details v-if="status.repositories.length" class="disclosure activity-repositories" data-testid="activity-repositories">
+          <summary><ChevronRight :size="13" aria-hidden="true" />{{ a.repositories(status.repositories.length) }}</summary>
+          <ul class="activity-repository-list">
+            <li v-for="repo in status.repositories" :key="repo.id" class="settings-row activity-toggle">
+              <div class="activity-source" :title="repo.directory">
+                <strong>{{ repo.name }} · {{ repo.environment }}</strong>
+                <span class="small muted">{{ repo.error ?? repo.directory }}</span>
+              </div>
+              <button class="ghost" :disabled="busy" @click="perform(async () => accept(await call('activity:setRepository', { id: repo.id, ignored: !repo.ignored })))">
+                {{ repo.ignored ? a.unignore : a.ignore }}
+              </button>
+            </li>
+          </ul>
         </details>
       </section>
     </template>
@@ -262,6 +265,10 @@ watch(() => app.vault.path, async () => {
 .activity-interval input { width:calc(var(--space-7) * 2); }
 .settings-row.activity-toggle { grid-template-columns:minmax(0,1fr) auto; }
 .activity-summary-options > .settings-actions { margin-top:var(--space-3); }
+.activity-wsl-group { margin-top:var(--space-5); }
+.activity-wsl-group h4 { margin:0 0 var(--space-2); }
+.activity-repositories { margin-top:var(--space-4); }
+.activity-repository-list { margin:var(--space-2) 0 0 var(--space-5); padding:var(--space-3); border-radius:var(--radius-m); background:var(--bg-secondary); list-style:none; }
 .danger-text { color:var(--bad); }
 .settings-row h3 { margin:0; }
 </style>

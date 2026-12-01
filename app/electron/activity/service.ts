@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { ACTIVITY_DIRECTORY, DEFAULT_ACTIVITY_SETTINGS, isActivityDocument, type ActivitySettings, type ActivityStatus, type ActivityTraceStatus } from '@shared/activity'
@@ -6,7 +7,7 @@ import type { AiExecution } from '@shared/types'
 import type { AiExecutor } from '../agent/executor'
 import type { JobQueue } from '../jobs/queue'
 import type { IndexService } from '../index/index'
-import { readJson, writeJson } from '../util/fs'
+import { readJson, writeFileAtomic, writeJson } from '../util/fs'
 import { localDay, localIso } from '../util/time'
 import type { VaultService } from '../vault/vault'
 import { activityMaterial, activityPath, readActivity, writeActivitySummary, writeFacts } from './documents'
@@ -54,10 +55,13 @@ export class ActivityService {
     this.traceStatus = { directory: this.trace.defaultDirectory, active: false, managed: false }
   }
 
-  async open(): Promise<void> {
-    const directory = this.deps.vault.path
+  private statePath(directory: string): string {
     const vaultId = activityId(process.platform === 'win32' ? directory.toLowerCase() : directory)
-    this.file = path.join(this.deps.userDataDir, 'activity', vaultId + '.json')
+    return path.join(this.deps.userDataDir, 'activity', vaultId + '.json')
+  }
+
+  async open(): Promise<void> {
+    this.file = this.statePath(this.deps.vault.path)
     const raw = await readJson<Partial<ActivityState>>(this.file, {})
     this.state = { ...blankState(), ...raw, settings: { ...structuredClone(DEFAULT_ACTIVITY_SETTINGS), ...raw.settings } }
     this.closing = false
@@ -71,6 +75,16 @@ export class ActivityService {
     await this.active?.promise.catch(() => {})
     await this.writes.catch(() => {})
     this.file = undefined
+  }
+
+  async copyStateTo(directory: string): Promise<() => Promise<void>> {
+    const file = this.statePath(directory)
+    const previous = await fs.readFile(file).catch(error => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    await writeJson(file, this.state)
+    return () => previous ? writeFileAtomic(file, previous) : fs.rm(file, { force: true })
   }
 
   private assertOpen(): string {

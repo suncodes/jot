@@ -4,13 +4,14 @@ import { JotError } from '@shared/result'
 import type { AppInfo, FolderChange } from '@shared/types'
 import type { Core } from '../core'
 import { normalizeRel } from '../vault/paths'
+import { inspectVaultLocation } from '../vault/location'
 import { resolveFile } from '../agent/file-paths'
 import type { Handlers } from './register'
 
 /** 需要 Electron 才能做的事，由主进程入口提供；测试里用假实现 */
 export interface Platform extends OperationPlatform {
   appInfo(): AppInfo
-  pickDirectory(purpose?: 'skill' | 'plugin' | 'extension' | 'activity-trace'): Promise<string | null>
+  pickDirectory(purpose?: 'skill' | 'plugin' | 'extension' | 'activity-trace' | 'vault-location'): Promise<string | null>
   hideCapture(): void
   resizeCapture(height: number): void
   openExternal(absPath: string): Promise<void>
@@ -25,6 +26,15 @@ export function createHandlers(core: Core, platform: Platform): Handlers {
   let openingVault = false
   core.capabilities.setPlatform(platform, () => openingVault)
   let vaultGeneration = 0
+  const changeVault = async (operation: () => Promise<{ path: string }>): Promise<{ path: string }> => {
+    if (openingVault) throw new JotError('CONFLICT', '正在打开库，请稍后重试')
+    openingVault = true
+    vaultGeneration++
+    skillImporter.clear()
+    pluginImporter.clear()
+    try { return await operation() }
+    finally { skillImporter.clear(); pluginImporter.clear(); openingVault = false }
+  }
   const inCurrentVault = <T>(operation: () => Promise<T>, generation = vaultGeneration): Promise<T> =>
     core.mutate(() => {
       if (openingVault || generation !== vaultGeneration) throw new JotError('CONFLICT', '库已切换，请在当前库重试')
@@ -98,15 +108,16 @@ export function createHandlers(core: Core, platform: Platform): Handlers {
       const picked = await platform.pickDirectory()
       return picked ? { path: picked } : null
     },
-    'vault:open': async ({ path, create }) => {
-      if (openingVault) throw new JotError('CONFLICT', '正在打开库，请稍后重试')
-      openingVault = true
-      vaultGeneration++
-      skillImporter.clear()
-      pluginImporter.clear()
-      try { return await core.openVault(path, create) }
-      finally { skillImporter.clear(); pluginImporter.clear(); openingVault = false }
+    'vault:open': ({ path, create }) => changeVault(() => core.openVault(path, create)),
+    'vault:pickLocation': async () => {
+      const source = vault.path
+      const generation = vaultGeneration
+      const selected = await platform.pickDirectory('vault-location')
+      if (!selected) return null
+      if (openingVault || vaultGeneration !== generation) throw new JotError('CONFLICT', '当前库已变化，请重新选择目标')
+      return inspectVaultLocation(source, selected)
     },
+    'vault:changeLocation': input => changeVault(() => core.changeVaultLocation(input)),
     'vault:tree': ({ dir }) => vault.tree(dir),
     'folder:move': async ({ path, toDir, name }) => {
       await core.idle()

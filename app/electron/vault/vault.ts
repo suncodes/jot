@@ -16,7 +16,7 @@ import { buildMeta, isMarkdown } from './doc'
 import { MetadataService, isSidecar, sidecarPath } from './metadata'
 import { parseDoc, stringifyDoc } from './frontmatter'
 import { PackageFiles } from './package-files'
-import { DIRS, FIXED_DIRS, isInContent, isInMeta, isInTemplates, isInUserContent, monthlyPath, normalizeRel, resolveInVault, toRel } from './paths'
+import { DIRS, FIXED_DIRS, VAULT_FORMAT_VERSION, isInContent, isInMeta, isInTemplates, isInUserContent, monthlyPath, normalizeRel, resolveInVault, toRel } from './paths'
 
 const DEFAULT_CONTENT_FOLDERS = ['工作', '生活', '成长', '健康']
 
@@ -104,11 +104,11 @@ export class VaultService {
     if (legacy.length) throw new JotError('INVALID_INPUT', '请先将旧目录整理到 content/：' + legacy.join('、'))
     const configFile = path.join(root, DIRS.meta, 'config.json')
     const saved = await readJson<{ version?: number }>(configFile, {})
-    if (saved.version !== undefined && saved.version !== 3) throw new JotError('INVALID_INPUT', '此库仍使用旧存储格式，请完成文件优先切换后再打开；本次未修改内容')
+    if (saved.version !== undefined && saved.version !== VAULT_FORMAT_VERSION) throw new JotError('INVALID_INPUT', '此库仍使用旧存储格式，请完成文件优先切换后再打开；本次未修改内容')
     for (const d of FIXED_DIRS) await fs.promises.mkdir(path.join(root, d), { recursive: true })
     // 只为全新库创建默认文件夹，后续由真实目录决定，不从旧名称表补造目录。
     if (saved.version === undefined) for (const name of DEFAULT_CONTENT_FOLDERS) await fs.promises.mkdir(path.join(root, DIRS.content, name), { recursive: true })
-    if (saved.version !== 3) await writeJson(configFile, { version: 3 })
+    if (saved.version !== VAULT_FORMAT_VERSION) await writeJson(configFile, { version: VAULT_FORMAT_VERSION })
     await this.close()
     this.root = root
     return { path: root }

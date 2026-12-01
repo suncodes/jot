@@ -106,6 +106,16 @@ export interface VaultStatus {
   path?: string
 }
 
+export interface VaultLocation {
+  path: string
+  kind: 'empty' | 'existing'
+}
+
+export interface VaultLocationChange extends VaultLocation {
+  source: string
+  mode: 'switch' | 'migrate'
+}
+
 export type WindowCloseBehavior = 'tray' | 'quit'
 
 export interface Settings {

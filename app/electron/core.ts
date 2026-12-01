@@ -18,7 +18,7 @@ import { WorkDiaryService } from './commands/work-diary'
 import type { EventContract, EventName } from '@shared/ipc'
 import fs from 'node:fs'
 import { JotError } from '@shared/result'
-import type { DocMeta, VaultChange } from '@shared/types'
+import type { DocMeta, VaultChange, VaultLocationChange } from '@shared/types'
 import { PiHost } from './agent/pi'
 import { AgentService } from './agent/service'
 import type { ModelConfig } from './env'
@@ -36,6 +36,7 @@ import { isTextFile } from './vault/vault'
 import { isSidecar, ownerPath, sidecarPath } from './vault/metadata'
 import { DIRS, isInMeta, isInTemplates } from './vault/paths'
 import { VaultService } from './vault/vault'
+import { copyVaultToEmptyDirectory, inspectVaultLocation } from './vault/location'
 
 export interface CoreOptions {
   /** 应用数据目录：放设置和 Pi 的配置，不在库里 */
@@ -234,6 +235,40 @@ export class Core {
     }).finally(() => this.opts.emit('extensions:changed', null))
   }
 
+  changeVaultLocation(input: VaultLocationChange): Promise<{ path: string }> {
+    return this.commands.changeVault(async () => {
+      const source = this.vault.path
+      let restoreActivity: (() => Promise<void>) | undefined
+      let paused = false
+      try {
+        if (input.source !== source) throw new JotError('CONFLICT', '当前库已变化，请重新选择目标')
+        const target = await inspectVaultLocation(source, input.path)
+        if (target.kind !== input.kind) throw new JotError('CONFLICT', '目标目录已变化，请重新选择')
+        if (input.mode === 'migrate' && target.kind !== 'empty') throw new JotError('INVALID_INPUT', '迁移需要空目录')
+        paused = true
+        await this.disposeCurrentVault(true)
+        if (input.mode === 'migrate') {
+          await copyVaultToEmptyDirectory(source, target.path)
+          restoreActivity = await this.activity.copyStateTo(target.path)
+        } else {
+          const current = await inspectVaultLocation(source, target.path)
+          if (current.kind !== target.kind || current.path !== target.path) throw new JotError('CONFLICT', '目标目录已变化，请重新选择')
+        }
+        return await this.attachVault(target.path, false)
+      } catch (error) {
+        try {
+          if (paused) {
+            await restoreActivity?.().catch(problem => console.warn('[activity] 恢复目标状态失败：', problem))
+            await this.attachVault(source, false)
+          } else await this.extensions.reload()
+        } catch (problem) {
+          throw new JotError('IO_ERROR', '切换失败，重新打开原库时出错：' + (problem as Error).message)
+        }
+        throw error
+      }
+    }).finally(() => this.opts.emit('extensions:changed', null))
+  }
+
   private async openCurrentVault(dir: string, create: boolean): Promise<{ path: string }> {
     await this.idle()
     this.extensions.clear()
@@ -244,6 +279,10 @@ export class Core {
     await this.agent.reset()
     this.capabilities.clear()
     this.scheduleTimer = null
+    return this.attachVault(dir, create)
+  }
+
+  private async attachVault(dir: string, create: boolean): Promise<{ path: string }> {
     const opened = await this.vault.open(dir, create)
     try {
       // 应用状态不可重建，先校验其格式，再打开可重建索引。
@@ -253,8 +292,8 @@ export class Core {
       await this.syncIndex()
       await this.extensions.reload()
       this.vault.startWatching()
-      await this.settings.setVaultPath(opened.path)
       await this.activity.open()
+      await this.settings.setVaultPath(opened.path)
       this.jobs.start()
       this.maintenance.reset()
     } catch (error) {
@@ -469,15 +508,16 @@ export class Core {
     return this.commands.changeVault(() => this.disposeCurrentVault())
   }
 
-  private async disposeCurrentVault(): Promise<void> {
+  private async disposeCurrentVault(preserveJobs = false): Promise<void> {
     if (this.scheduleTimer) clearInterval(this.scheduleTimer)
     this.scheduleTimer = null
     await this.activity.close()
     await this.ticking
-    await this.jobs.stop()
+    await this.jobs.stop({ preserveRunning: preserveJobs })
     await this.agent.reset()
     await this.idle().catch(() => {})
     this.extensions.clear()
+    this.capabilities.clear()
     await this.vault.close()
     this.index.close()
     this.state.close()

@@ -38,6 +38,8 @@ export const FIXED_DIRS: readonly string[] = [
   DIRS.trash,
 ]
 
+export const VAULT_FORMAT_VERSION = 3
+
 /** 把任意写法的相对路径规范成用正斜杠分隔的库内相对路径 */
 export function normalizeRel(rel: string): string {
   const cleaned = path.posix.normalize(rel.replace(/\\/g, '/')).replace(/^\/+/, '').replace(/\/+$/, '')

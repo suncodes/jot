@@ -13,6 +13,7 @@ import TimePicker from '@/components/TimePicker.vue'
 import ExtensionsSettings from '@/components/settings/ExtensionsSettings.vue'
 import ShortcutsSettings from '@/components/settings/ShortcutsSettings.vue'
 import ActivitySettings from '@/components/settings/ActivitySettings.vue'
+import VaultLocationSettings from '@/components/settings/VaultLocationSettings.vue'
 import '@/styles/settings.css'
 
 const app = useAppStore(), toasts = useToastsStore()
@@ -47,7 +48,7 @@ function setCloseBehavior(closeBehavior: Settings['window']['closeBehavior']): v
   <div class="settings-page" data-testid="settings">
     <header v-show="page !== 'extensions' && page !== 'shortcuts'" class="settings-heading"><div><h2>{{ t.settings.navigation[page] }}</h2><p>{{ t.settings.descriptions[page] }}</p></div></header>
     <div v-show="page === 'vault'" data-testid="settings-page-vault">
-      <section class="settings-card"><h3>{{ t.settings.currentVault }}</h3><div class="settings-row"><span>{{ t.settings.vaultPath }}</span><code class="selectable" data-testid="settings-vault-path">{{ app.vault.path }}</code></div><div class="settings-row"><span>{{ t.directory.title }}</span><button class="ghost" data-testid="settings-manage-folders" @click="openLibrary">{{ t.settings.openLibrary }}</button></div><div class="settings-row"><span>{{ t.extensions.title }}</span><button class="ghost" @click="app.settingsSection = 'extensions'">{{ t.extensions.configure }}</button></div></section>
+      <section class="settings-card"><h3>{{ t.settings.currentVault }}</h3><VaultLocationSettings v-if="app.vault.path" :path="app.vault.path" /><div class="settings-row"><span>{{ t.directory.title }}</span><button class="ghost" data-testid="settings-manage-folders" @click="openLibrary">{{ t.settings.openLibrary }}</button></div><div class="settings-row"><span>{{ t.extensions.title }}</span><button class="ghost" @click="app.settingsSection = 'extensions'">{{ t.extensions.configure }}</button></div></section>
       <section class="settings-card"><details data-testid="settings-backup"><summary>{{ t.settings.backupTitle }}</summary><p class="small muted">{{ t.settings.backupHint }}</p></details></section>
     </div>
     <div v-show="page === 'appearance'" data-testid="settings-page-appearance">

@@ -187,7 +187,7 @@ async function bootstrap(): Promise<void> {
       return result.canceled ? null : result.filePaths
     },
     async pickDirectory(purpose) {
-      const properties: Electron.OpenDialogOptions['properties'] = !purpose || purpose === 'activity-trace' ? ['openDirectory', 'createDirectory'] : ['openDirectory']
+      const properties: Electron.OpenDialogOptions['properties'] = !purpose || purpose === 'activity-trace' || purpose === 'vault-location' ? ['openDirectory', 'createDirectory'] : ['openDirectory']
       const options = { title: purpose === 'plugin' ? '选择包含 plugin.json 的插件目录' : purpose === 'skill' ? '选择包含 SKILL.md 的技能目录' : purpose === 'extension' ? '选择包含 extension.json 的应用插件目录' : purpose === 'activity-trace' ? '选择 Git Trace2 日志目录' : '选择库的位置', properties }
       const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
       return r.canceled ? null : (r.filePaths[0] ?? null)
@@ -232,6 +232,12 @@ async function bootstrap(): Promise<void> {
   applyLoginItem(core.settings.get().capture.launchAtLogin)
   core.settings.onChange((s) => applyLoginItem(s.capture.launchAtLogin))
 
+  app.on('before-quit', event => {
+    if (core.commands.isChangingVault) {
+      event.preventDefault()
+      quitting = false
+    }
+  })
   app.on('will-quit', () => {
     globalShortcut.unregisterAll()
     void core.dispose()

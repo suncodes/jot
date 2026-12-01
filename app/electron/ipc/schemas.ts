@@ -100,6 +100,13 @@ export const argSchemas: Record<Channel, ZodType> = {
   'vault:status': none,
   'vault:pick': none,
   'vault:open': z.object({ path: z.string().min(1), create: z.boolean() }),
+  'vault:pickLocation': none,
+  'vault:changeLocation': z.object({
+    source: z.string().min(1).max(1000),
+    path: z.string().min(1).max(1000),
+    kind: z.enum(['empty', 'existing']),
+    mode: z.enum(['switch', 'migrate']),
+  }).strict(),
   'vault:tree': z.object({ dir: z.string().optional() }),
   'vault:rebuildIndex': none,
   'folder:move': z.object({ path: z.string().min(1), toDir: z.string().min(1), name: z.string().min(1).max(80).optional() }).strict(),

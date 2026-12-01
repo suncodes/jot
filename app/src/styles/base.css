@@ -65,6 +65,10 @@ button.ghost {
   background: transparent;
 }
 
+:is(.disclosure, .cap-disclosure) > summary { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-1) 0; list-style:none; color:var(--text-muted); cursor:pointer; }
+:is(.disclosure, .cap-disclosure) > summary::-webkit-details-marker { display:none; }
+:is(.disclosure, .cap-disclosure)[open] > summary > svg { transform:rotate(90deg); }
+
 input[type='text'],
 input[type='password'],
 input[type='number'],

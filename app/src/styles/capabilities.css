@@ -94,8 +94,6 @@
 .cap-notice { display:flex; align-items:flex-start; gap:var(--space-2); margin:var(--space-4) 0; padding:var(--space-3); color:var(--warning); background:var(--cap-warning-soft); border-radius:var(--radius-s); font-size:var(--cap-font-meta); line-height:1.8; }
 .cap-notice > svg { margin-top:var(--space-1); flex:none; }.cap-notice p { margin:0; }.cap-notice button { margin-top:var(--space-2); }.cap-notice.danger { color:var(--danger); background:var(--cap-danger-soft); }
 .cap-disclosure { margin-top:var(--space-6); padding-top:var(--space-4); border-top:1px solid var(--border); font-size:var(--cap-font-meta); }
-.cap-disclosure > summary { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-1) 0; list-style:none; color:var(--text-muted); cursor:pointer; }
-.cap-disclosure > summary::-webkit-details-marker { display:none; }.cap-disclosure[open] > summary > svg { transform:rotate(90deg); }
 .cap-metadata { display:grid; grid-template-columns:auto minmax(0,1fr); gap:var(--space-3); margin:var(--space-4) 0; font-size:var(--cap-font-meta); }
 .cap-metadata dt { color:var(--text-muted); }.cap-metadata dd { margin:0; color:var(--text-normal); overflow-wrap:anywhere; user-select:text; }
 .cap-code { padding:var(--space-4); border:1px solid var(--border); background:var(--bg-secondary); color:var(--text-muted); border-radius:var(--radius-s); font:var(--cap-font-meta)/1.9 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; max-height:var(--cap-editor-width); overflow:auto; }

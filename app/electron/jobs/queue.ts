@@ -99,10 +99,13 @@ export class JobQueue {
     this.schedule()
   }
 
-  async stop(): Promise<void> {
+  async stop({ preserveRunning = false } = {}): Promise<void> {
     this.started = false
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    if (preserveRunning && this.running && this.get(this.running.id)?.state === 'running') {
+      this.set(this.running.id, { state: 'queued', next_run_at: this.now() })
+    }
     this.running?.abort.abort()
     await this.loop.catch(() => {})
   }
@@ -225,7 +228,7 @@ export class JobQueue {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     if (this.due()) {
-      this.loop = this.loop.then(() => this.drain()).catch((e) => console.error('[jobs] 执行出错：', e))
+      this.loop = this.loop.then(() => this.drain(true)).catch((e) => console.error('[jobs] 执行出错：', e))
       return
     }
     const next = this.db.prepare("SELECT MIN(next_run_at) t FROM jobs WHERE state IN ('queued', 'waiting-model')").get() as { t: number | null }
@@ -242,8 +245,12 @@ export class JobQueue {
   }
 
   /** 把已经到期的任务依次跑完。测试里直接调用它。 */
-  async drain(): Promise<void> {
-    for (let job = this.due(); job && this.state.isOpen; job = this.due()) await this.runOne(job)
+  async drain(scheduled = false): Promise<void> {
+    while (this.state.isOpen && (!scheduled || this.started)) {
+      const job = this.due()
+      if (!job) break
+      await this.runOne(job)
+    }
     if (this.started) this.schedule()
   }
 

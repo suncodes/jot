@@ -67,6 +67,8 @@ export interface IpcContract {
   'vault:status': { args: void; result: VaultStatus }
   'vault:pick': { args: void; result: { path: string } | null }
   'vault:open': { args: { path: string; create: boolean }; result: { path: string } }
+  'vault:pickLocation': { args: void; result: import('./types').VaultLocation | null }
+  'vault:changeLocation': { args: import('./types').VaultLocationChange; result: { path: string } }
   'vault:tree': { args: { dir?: string }; result: TreeNode[] }
   'vault:rebuildIndex': { args: void; result: { indexed: number; removed: number } }
   'folder:move': { args: { path: string; toDir: string; name?: string }; result: FolderChange }
@@ -211,7 +213,7 @@ export const CHANNELS: readonly Channel[] = [
   'maintenance:usage', 'maintenance:clearTemporary', 'maintenance:optimizeDatabases',
   'app:info', 'app:status',
   'vault:refreshIndex', 'doc:properties', 'doc:patchProperties', 'doc:editText', 'content:move', 'links:list',
-  'vault:status', 'vault:pick', 'vault:open', 'vault:tree', 'vault:rebuildIndex', 'vault:createFolder', 'folder:move', 'folder:delete', 'folder:restore', 'trash:purge',
+  'vault:status', 'vault:pick', 'vault:open', 'vault:pickLocation', 'vault:changeLocation', 'vault:tree', 'vault:rebuildIndex', 'vault:createFolder', 'folder:move', 'folder:delete', 'folder:restore', 'trash:purge',
   'capture:save', 'capture:saveLog', 'capture:hideWindow', 'capture:resize',
   'doc:setOccurredAt', 'doc:setLogTime', 'trash:list', 'library:delete', 'doc:get', 'doc:create', 'doc:setClassification', 'doc:saveBody', 'doc:rename', 'doc:move', 'doc:delete', 'doc:restore', 'doc:openExternal', 'doc:quickOpen', 'doc:resolveLink',
   'content:directories', 'content:stats',
