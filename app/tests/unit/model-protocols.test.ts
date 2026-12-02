@@ -78,6 +78,20 @@ describe.each(protocols)('%s 实际协议链', protocol => {
     } finally { session.dispose() }
   })
 
+  it.each(['xhigh', 'max', 'ultra', 'vendor+extended'])('未知模型用原生字段发送 %s', async effort => {
+    const fake = await startProtocolLlm(protocol); cleanups.push(() => fake.close())
+    const tmp = makeTmpDir('protocol-extended'); cleanups.push(tmp.cleanup)
+    const host = new PiHost(path.join(tmp.dir, 'pi'), () => ({ protocol, baseUrl: fake.baseUrl, model: 'future-model', apiKey: 'fake', reasoningEffort: effort }))
+    const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '简答', tools: [] })
+    try {
+      await session.prompt('测试')
+      expect(session.getLastAssistantText()).toBe('好')
+      const body = fake.wireRequests.at(-1)!.body
+      if (protocol === 'openai-responses') expect(body.reasoning).toMatchObject({ effort })
+      else expect(body).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort } })
+    } finally { session.dispose() }
+  })
+
   it('后台技能与压缩沿所选协议运行，重启后配置保持', async () => {
     const fake = await startProtocolLlm(protocol); cleanups.push(() => fake.close())
     const app = await testApp(); cleanups.push(() => app.close())

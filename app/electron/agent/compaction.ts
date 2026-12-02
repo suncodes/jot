@@ -4,6 +4,7 @@ import type { ContextBudget } from '@shared/model-budget'
 import type { ChatMessage } from '@shared/types'
 import { safetyTokens } from '@shared/model-budget'
 import { JotError } from '@shared/result'
+import { MODEL_REQUEST_TIMEOUT_MS } from '../llm/model-request'
 import type { StateStore } from '../state/state'
 import { localIso } from '../util/time'
 import type { PiHost } from './pi'
@@ -52,7 +53,7 @@ function summaryInput(previous: string, turns: readonly Turn[]): string {
 export class ConversationCompactor {
   private tasks = new Map<string, Task>()
   private attempted = new Map<string, string>()
-  constructor(private readonly deps: CompactionDeps, private readonly timing = { requestMs: 30_000, waitMs: 5_000 }) {}
+  constructor(private readonly deps: CompactionDeps, private readonly timing = { requestMs: MODEL_REQUEST_TIMEOUT_MS, waitMs: 5_000 }) {}
   get isRunning(): boolean { return this.tasks.size > 0 }
 
   private stored(id: string, strict: boolean): Summary | undefined {

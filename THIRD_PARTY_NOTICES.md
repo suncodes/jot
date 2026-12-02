@@ -236,5 +236,6 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 - `pinia`
 - `typebox`
 - `ulid`
+- `undici`
 - `vue`
 - `zod`

@@ -27,6 +27,13 @@ const editing = ref<{ profile: AppExtensionProfile | null } | null>(null)
 const preview = ref<AppExtensionImportPreview | null>(null)
 const confirmation = ref<{ pkg: ManagedAppExtension; profile?: AppExtensionProfile } | null>(null)
 const error = ref(''), installAi = ref(false), aiPreview = ref<PluginImportPreview | null>(null)
+const aiRemoval = ref<{ id: string; pluginId: string; name: string } | null>(null)
+const aiLabels = t.extensionAi
+const aiChanges = computed(() => aiPreview.value?.updating ? [
+  { label: aiLabels.addedFiles, files: aiPreview.value.addedFiles },
+  { label: aiLabels.changedFiles, files: aiPreview.value.changedFiles },
+  { label: aiLabels.removedFiles, files: aiPreview.value.removedFiles ?? [] },
+].filter(group => group.files.length) : [])
 const chosen = computed(() => extensions.catalog.installed.find(pkg => pkg.id === selected.value))
 const items = computed<AppExtensionPackage[]>(() => tab.value === 'installed' ? extensions.catalog.installed : extensions.catalog.candidates)
 const installed = (id: string) => extensions.catalog.installed.find(pkg => pkg.id === id)
@@ -46,12 +53,12 @@ async function closeAiPreview(): Promise<void> {
     catch (failure) { if (active) error.value = (failure as Error).message }
   }
 }
-async function previewAiPlugin(): Promise<void> {
+async function previewAiPlugin(action: 'install' | 'update'): Promise<void> {
   if (!chosen.value || extensions.busy) return
   const current = viewSequence, root = app.vault.path, id = chosen.value.id
   extensions.busy = true; error.value = ''
   try {
-    const value = await call('extensions:previewAiPlugin', { id })
+    const value = await call('extensions:previewAiPlugin', { id, action })
     if (current !== viewSequence || root !== app.vault.path || !active) {
       await call('extensions:cancelAiPlugin', { token: value.token }); return
     }
@@ -63,7 +70,22 @@ async function confirmAiPlugin(): Promise<void> {
   const value = aiPreview.value
   if (!value) return
   if (await run(() => call('extensions:confirmAiPlugin', { token: value.token }))) {
-    aiPreview.value = null; toasts.info(t.extensionAi.installedToast)
+    aiPreview.value = null
+    toasts.info(value.updating ? aiLabels.updatedToast : aiLabels.installedToast)
+  }
+}
+function requestAiRemoval(pluginId: string): void {
+  const pkg = chosen.value
+  if (!pkg?.aiPlugin) return
+  error.value = ''
+  aiRemoval.value = { id: pkg.id, pluginId, name: pkg.aiPlugin.name }
+}
+async function uninstallAiPlugin(): Promise<void> {
+  const value = aiRemoval.value
+  if (!value) return
+  if (await run(() => call('extensions:uninstallAiPlugin', { id: value.id, pluginId: value.pluginId, confirmed: true }))) {
+    aiRemoval.value = null
+    toasts.info(aiLabels.uninstalledToast)
   }
 }
 async function closePreview(): Promise<void> {
@@ -76,11 +98,11 @@ async function closePreview(): Promise<void> {
 }
 watch(() => active, value => {
   viewSequence++
-  if (!value) { void closePreview(); void closeAiPreview(); confirmation.value = null }
+  if (!value) { void closePreview(); void closeAiPreview(); confirmation.value = null; aiRemoval.value = null }
   else void extensions.refresh()
 })
 watch(() => app.vault.path, () => {
-  viewSequence++; preview.value = null; aiPreview.value = null; confirmation.value = null; editing.value = null; selected.value = ''; error.value = ''
+  viewSequence++; preview.value = null; aiPreview.value = null; aiRemoval.value = null; confirmation.value = null; editing.value = null; selected.value = ''; error.value = ''
 })
 async function run(operation: () => Promise<unknown>): Promise<boolean> {
   if (extensions.busy) return false
@@ -154,7 +176,7 @@ watch([() => commands.configurationTarget, () => active], ([target, visible]) =>
       <ExtensionProfileConfiguration ref="profileEditor" :key="chosen.id + ':' + (editing.profile?.id ?? 'new')" :pkg="chosen" :profile="editing.profile" :active @close="editing = null" />
     </template>
     <template v-else-if="chosen">
-      <nav class="settings-breadcrumb"><button class="ghost" data-testid="extensions-back" @click="selected = ''">{{ c.title }}</button><ChevronRight :size="13" /><span>{{ chosen.manifest?.name ?? chosen.id }}</span></nav>
+      <nav class="settings-breadcrumb"><button class="ghost" data-testid="extensions-back" @click="selected = ''">{{ c.title }}</button><ChevronRight :size="13" /><span>{{ chosen.manifest?.name ?? chosen.id }}</span><button class="ghost icon-button" :disabled="extensions.busy || extensions.loading" :title="c.refresh" :aria-label="c.refresh" data-testid="extension-details-refresh" @click="extensions.refresh"><RefreshCw :size="15" /></button></nav>
       <header class="settings-heading"><div><h2>{{ chosen.manifest?.name ?? chosen.id }}</h2><p>{{ c.profileHint }}</p></div><span class="settings-badge">{{ t.settings.scope }}</span></header>
       <div v-if="!chosen.enabled" class="settings-note extension-status" data-testid="extension-status"><div class="extension-status-copy"><Info :size="16" /><span>{{ c.stoppedHint }}</span></div><button :disabled="extensions.busy || !chosen.manifest" data-testid="extension-enable-detail" @click="enable(chosen)">{{ c.enable }}</button></div>
       <p v-for="issue in chosen.issues" :key="issue" class="settings-error">{{ issue }}</p>
@@ -171,7 +193,7 @@ watch([() => commands.configurationTarget, () => active], ([target, visible]) =>
         </div>
         <p v-if="!chosen.profiles.length" class="small muted">{{ c.profileEmpty }}</p>
       </section>
-      <ExtensionAiPluginCard v-if="chosen.aiPlugin" :info="chosen.aiPlugin" :busy="extensions.busy" @install="previewAiPlugin" @manage="manageAiPlugin" />
+      <ExtensionAiPluginCard v-if="chosen.aiPlugin" :info="chosen.aiPlugin" :busy="extensions.busy || extensions.loading" @preview="previewAiPlugin" @uninstall="requestAiRemoval" @manage="manageAiPlugin" />
       <section class="settings-card"><h3>{{ c.packageInfo }}</h3><div class="settings-row"><span>{{ c.packageId }}</span><code>{{ chosen.id }}</code></div><div class="settings-row"><span>{{ c.version }}</span><span>{{ chosen.manifest?.version ?? '—' }}</span></div><div class="settings-row"><span>{{ c.actions }}</span><span>{{ chosen.manifest?.commands.map(command => command.name).join('、') }}</span></div></section>
       <button class="ghost" @click="app.settingsSection = 'shortcuts'">{{ c.manageShortcuts }}</button>
     </template>
@@ -212,13 +234,24 @@ watch([() => commands.configurationTarget, () => active], ([target, visible]) =>
       <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
       <template #footer><div class="dialog-actions"><button :disabled="extensions.busy" @click="closePreview">{{ t.common.cancel }}</button><button class="primary" :disabled="extensions.busy || !!preview.issues.length" data-testid="extension-import-confirm" @click="confirmImport">{{ preview.updating ? c.confirmUpdate : c.confirmInstall }}</button></div></template>
     </AppDialog>
-    <AppDialog v-if="aiPreview" :title="t.extensionAi.previewTitle" :busy="extensions.busy" scroll-body @close="closeAiPreview">
+    <AppDialog v-if="aiPreview" :title="aiPreview.updating ? c.previewUpdate : aiLabels.previewTitle" :busy="extensions.busy" scroll-body @close="closeAiPreview">
       <h3>{{ aiPreview.name }}</h3><p class="small muted">{{ aiPreview.description }}</p><code>{{ aiPreview.id }}</code>
-      <p class="small muted">{{ t.extensionAi.installHint }}</p>
-      <details><summary class="small muted">{{ c.files }}（{{ aiPreview.files.length }}）</summary><ul class="preview-files small selectable"><li v-for="file in aiPreview.files" :key="file"><code>{{ file }}</code></li></ul></details>
+      <p class="small muted">{{ aiPreview.updating ? aiLabels.updateHint : aiLabels.installHint }}</p>
+      <template v-if="aiPreview.updating">
+        <details v-for="group in aiChanges" :key="group.label" open>
+          <summary class="small muted">{{ group.label }}（{{ group.files.length }}）</summary>
+          <ul class="preview-files small selectable"><li v-for="file in group.files" :key="file"><code>{{ file }}</code></li></ul>
+        </details>
+      </template>
+      <details v-else><summary class="small muted">{{ c.files }}（{{ aiPreview.files.length }}）</summary><ul class="preview-files small selectable"><li v-for="file in aiPreview.files" :key="file"><code>{{ file }}</code></li></ul></details>
       <p v-for="issue in aiPreview.issues" :key="issue" class="settings-error">{{ issue }}</p>
       <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
-      <template #footer><div class="dialog-actions"><button :disabled="extensions.busy" @click="closeAiPreview">{{ t.common.cancel }}</button><button class="primary" :disabled="extensions.busy" data-testid="extension-ai-confirm" @click="confirmAiPlugin">{{ c.confirmInstall }}</button></div></template>
+      <template #footer><div class="dialog-actions"><button :disabled="extensions.busy" @click="closeAiPreview">{{ t.common.cancel }}</button><button class="primary" :disabled="extensions.busy" data-testid="extension-ai-confirm" @click="confirmAiPlugin">{{ aiPreview.updating ? c.confirmUpdate : c.confirmInstall }}</button></div></template>
+    </AppDialog>
+    <AppDialog v-if="aiRemoval" :title="aiLabels.uninstallTitle" :busy="extensions.busy" compact @close="aiRemoval = null">
+      <p>{{ aiLabels.uninstallHint }}</p><strong>{{ aiRemoval.name }}</strong>
+      <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
+      <template #footer><div class="dialog-actions"><button :disabled="extensions.busy" @click="aiRemoval = null">{{ t.common.cancel }}</button><button class="primary" :disabled="extensions.busy" data-testid="extension-ai-uninstall-confirm" @click="uninstallAiPlugin">{{ aiLabels.uninstall }}</button></div></template>
     </AppDialog>
     <AppDialog v-if="confirmation" :title="confirmation.profile ? c.deleteTitle : c.uninstallTitle" :busy="extensions.busy" compact @close="confirmation = null"><p>{{ confirmation.profile ? c.deleteHint : c.uninstallHint }}</p><strong>{{ confirmation.profile?.name ?? confirmation.pkg.manifest?.name ?? confirmation.pkg.id }}</strong><p v-if="error" class="settings-error" role="alert">{{ error }}</p><div class="dialog-actions"><button :disabled="extensions.busy" @click="confirmation = null">{{ t.common.cancel }}</button><button class="primary" :disabled="extensions.busy" data-testid="extension-remove-confirm" @click="remove">{{ confirmation.profile ? c.deleteProfile : c.uninstall }}</button></div></AppDialog>
   </div>

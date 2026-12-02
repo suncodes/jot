@@ -161,6 +161,8 @@ export interface JobInfo {
   type: JobType
   target?: string
   state: JobState
+  /** 任务进入当前状态的时间。 */
+  stateChangedAt: string
   attempts: number
   nextRunAt?: string
   error?: string
@@ -294,6 +296,7 @@ export interface DayView {
   date: string
   stats: { ideas: number; logs: number; files: number; notes: number; conversations: number }
   entries: TimelineEntry[]
+  hasActivity: boolean
   daily?: { path: string; body: string; generatedAt: string }
   dailyJob?: { state: JobState; error?: string }
 }

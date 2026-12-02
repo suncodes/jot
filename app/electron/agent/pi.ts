@@ -4,11 +4,12 @@ import path from 'node:path'
 import type { AgentSession, ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { JotError } from '@shared/result'
 import type { ModelState } from '@shared/types'
-import type { ReasoningEffort, ResolvedReasoning } from '@shared/reasoning'
+import { isBuiltInReasoningEffort, type ReasoningEffort, type ResolvedReasoning } from '@shared/reasoning'
 import type { ModelConfig } from '../env'
+import { fetchModel, MODEL_REQUEST_TIMEOUT_MS } from '../llm/model-request'
 import type { ContextBudget, ModelBudgetOverrides } from '@shared/model-budget'
 import { fitModelRequest, resolveModelLimits, type ModelPayload, type ModelLimits, type BudgetedRequest } from './budget'
-import { cleanReasoningPayload, resolveReasoning, sentReasoning, trustedModel } from './reasoning'
+import { cleanReasoningPayload, hasNativeEffort, resolveReasoning, sentReasoning, trustedModel } from './reasoning'
 import { DEFAULT_MODEL_PROTOCOL, MODEL_PROTOCOLS, protocolBaseUrl, type ModelEndpoint } from '@shared/model-protocol'
 
 type Pi = typeof import('@earendil-works/pi-coding-agent')
@@ -59,14 +60,27 @@ export class PiHost {
     const reasoning = resolveReasoning(cfg, models, opts.reasoningEffort, opts.internalReasoning)
     opts.onReasoning?.(reasoning)
     const known = trustedModel(cfg, models)
+    const effort = reasoning.requested
+    const thinkingLevel = isBuiltInReasoningEffort(effort) && effort !== 'auto' && effort !== 'ultra'
+      ? effort : effort === 'auto' ? 'off' : 'max'
+    const extendedEffort = thinkingLevel === 'xhigh' || thinkingLevel === 'max'
+    const mappedEffort = thinkingLevel === effort ? known?.thinkingLevelMap?.[thinkingLevel] : undefined
+    const nativeEffort = mappedEffort ?? (thinkingLevel === 'off' ? 'none' : effort)
+    const thinkingLevelMap = { ...known?.thinkingLevelMap }
+    if (thinkingLevel === 'off' || extendedEffort || mappedEffort === null) thinkingLevelMap[thinkingLevel] = nativeEffort
+    const knownCompat = known?.api === protocol ? known.compat : undefined
+    const compat = {
+      ...knownCompat,
+      ...(protocol === 'openai-completions' && (knownCompat?.supportsReasoningEffort === undefined || extendedEffort) ? { supportsReasoningEffort: true } : {}),
+      ...(protocol !== 'openai-completions' && extendedEffort ? { supportsMidConvoEffort: false } : {}),
+      ...(protocol === 'anthropic-messages' && extendedEffort ? { forceAdaptiveThinking: true } : {}),
+    }
     const limits = resolveModelLimits({ ...cfg, reasoningEffort: reasoning.requested }, models)
     modelRuntime.registerProvider(PROVIDER, {
       baseUrl: protocolBaseUrl(cfg), api: protocol, apiKey: 'set-at-runtime',
       models: [{ id: cfg.model, name: cfg.model, contextWindow: limits.contextWindow, maxTokens: limits.maxOutputTokens,
-        reasoning: known?.reasoning ?? true, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        ...(known?.thinkingLevelMap ? { thinkingLevelMap: known.thinkingLevelMap } : {}),
-        ...(known?.api === protocol && known.compat ? { compat: known.compat }
-          : protocol === 'openai-completions' ? { compat: { thinkingFormat: 'openai' as const, supportsReasoningEffort: true } } : {}),
+        reasoning: effort !== 'auto' || (known?.reasoning ?? true), input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        thinkingLevelMap, compat,
       }],
     })
     await modelRuntime.setRuntimeApiKey(PROVIDER, cfg.apiKey || 'none')
@@ -81,7 +95,7 @@ export class PiHost {
     await resourceLoader.reload()
     const { session } = await pi.createAgentSession({
       cwd: opts.cwd, agentDir: this.agentDir, modelRuntime, model,
-      ...(reasoning.requested !== 'auto' ? { thinkingLevel: reasoning.requested } : {}),
+      thinkingLevel,
       resourceLoader, settingsManager, sessionManager: pi.SessionManager.inMemory(opts.cwd),
       noTools: 'builtin', customTools: opts.tools,
     })
@@ -91,7 +105,9 @@ export class PiHost {
       else if (event.message.stopReason === 'error' && !/模型输入预算|未生成所选推理强度/.test(event.message.errorMessage ?? '')) this.report?.(cfg, 'unavailable', event.message.errorMessage)
     })
     const stream = session.agent.streamFunction
-    session.agent.streamFunction = (model, context, options) => stream(model, context, { ...options, maxRetries: 0, timeoutMs: 90_000 })
+    session.agent.streamFunction = (model, context, options) => stream(model, context, {
+      ...options, fetch: fetchModel, maxRetries: 0, timeoutMs: MODEL_REQUEST_TIMEOUT_MS,
+    })
     let sent = reasoning
     session.agent.onProviderStreamEvent = data => {
       if (!data || typeof data !== 'object') return
@@ -102,7 +118,7 @@ export class PiHost {
     const previousPayload = session.agent.onPayload
     session.agent.onPayload = async (payload, requestModel) => {
       const original = await previousPayload?.(payload, requestModel) ?? payload
-      const adapted = reasoning.requested === 'auto' ? cleanReasoningPayload(original as Record<string, unknown>) : original
+      const adapted = effort === 'auto' ? cleanReasoningPayload(original as Record<string, unknown>) : original
       const request = opts.prepareRequest
         ? await opts.prepareRequest(adapted as ModelPayload, limits, cfg.model)
         : fitModelRequest(adapted as ModelPayload, opts.history ?? [], limits, cfg.model)
@@ -112,7 +128,9 @@ export class PiHost {
         : protocol === 'anthropic-messages' || 'max_tokens' in request.payload ? 'max_tokens' : 'max_completion_tokens'
       const final = { ...request.payload, [outputField]: limits.maxOutputTokens }
       sent = sentReasoning(reasoning, final)
-      if (reasoning.requested !== 'auto' && !sent.parameters) throw new JotError('INVALID_INPUT', '当前模型适配未生成所选推理强度参数，请改用模型默认或支持的档位。')
+      if (effort !== 'auto' && (!sent.parameters || (extendedEffort && !hasNativeEffort(sent.parameters, nativeEffort)))) {
+        throw new JotError('INVALID_INPUT', '当前接口未生成所选推理强度 ' + effort + ' 的参数。请选择其他档位或「不指定」。')
+      }
       opts.onReasoning?.(sent)
       return final
     }

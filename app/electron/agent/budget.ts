@@ -16,7 +16,7 @@ export function resolveModelLimits(config: ModelBudgetOverrides & ModelEndpoint 
   const window = config.contextWindow ?? (known.length ? Math.min(...known.map(entry => entry.contextWindow)) : 32768)
   const effort = config.reasoningEffort ?? 'auto'
   const explicit = effort !== 'auto' && effort !== 'off'
-  const desired = ['high', 'xhigh', 'max'].includes(effort) ? 32768 : effort === 'medium' ? 16384 : 8192
+  const desired = ['auto', 'off', 'minimal', 'low'].includes(effort) ? 8192 : effort === 'medium' ? 16384 : 32768
   // 未知接口仅在用户明确请求推理档位时提高预留；普通默认保持现有保守预算。
   const ceiling = known.length ? Math.min(...known.map(entry => entry.maxTokens)) : explicit ? desired : 4096
   const output = Math.min(ceiling, desired, Math.floor(window / (explicit ? 3 : 4)))

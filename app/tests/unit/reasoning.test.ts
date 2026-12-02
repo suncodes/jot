@@ -15,13 +15,14 @@ beforeAll(async () => { fake = await startFakeLlm(); tmp = makeTmpDir('reasoning
 afterAll(async () => { await fake.close(); tmp.cleanup() })
 
 describe('U4 推理强度解析与最终请求', () => {
-  it('只信任同来源精确模型和可映射协议，代理只提供四个可验证档位', () => {
+  it('目录资料只用于当前来源和协议，用户选择可以超出目录', () => {
     expect(resolveReasoning(config, catalog)).toMatchObject({ requested: 'high', source: 'global', supported: ['auto', 'minimal', 'low', 'medium', 'high'], availability: 'known' })
     expect(resolveReasoning(config, catalog, 'auto')).toMatchObject({ requested: 'auto', source: 'conversation' })
     expect(resolveReasoning(config, catalog, undefined, true)).toMatchObject({ requested: 'low', source: 'internal' })
     const proxy = { ...config, baseUrl: fake.baseUrl }
-    expect(resolveReasoning(proxy, catalog)).toMatchObject({ supported: ['auto', 'low', 'medium', 'high'], availability: 'unverified' })
-    expect(() => resolveReasoning(proxy, catalog, 'off')).toThrow('没有声明支持')
+    expect(resolveReasoning(proxy, catalog, 'max')).toMatchObject({ requested: 'max', supported: ['auto'], availability: 'unverified' })
+    expect(resolveReasoning(config, catalog, 'ultra').requested).toBe('ultra')
+    expect(resolveReasoning(proxy, catalog, 'vendor+extended', true).requested).toBe('auto')
     expect(trustedModel(config, [{ ...catalog[0]!, api: 'anthropic-messages' }])).toBeUndefined()
     expect(resolveReasoning({ ...config, model: 'plain' }, [{ ...catalog[0]!, id: 'plain', reasoning: false }], 'auto').supported).toEqual(['auto'])
   })
@@ -77,15 +78,29 @@ describe('U4 推理强度解析与最终请求', () => {
   it('可信映射off发送none，xhigh保持原档，不被SDK静默降档', async () => {
     const host = new PiHost(path.join(tmp.dir, 'known'), () => ({ baseUrl: config.baseUrl, apiKey: 'fake', model: 'gpt-5.4' }))
     fake.setResponder(() => '完成')
-    for (const effort of ['off', 'xhigh'] as const) {
+    for (const effort of ['off', 'xhigh', 'max'] as const) {
       const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '测试', tools: [], reasoningEffort: effort })
       // 保持真实SDK资料和映射，仅将本测试的传输目的地址切换为本地假接口。
       session.model!.baseUrl = fake.baseUrl
       try {
         await session.prompt('测试')
-        expect(fake.requests.at(-1)?.reasoning_effort).toBe(effort === 'off' ? 'none' : 'xhigh')
+        expect(fake.requests.at(-1)?.reasoning_effort).toBe(effort === 'off' ? 'none' : effort)
       } finally { session.dispose() }
     }
+  })
+
+  it.each(['xhigh', 'max', 'ultra', 'vendor+extended'])('未知 Chat Completions 模型原样发送 %s', async effort => {
+    const host = new PiHost(path.join(tmp.dir, 'extended'), () => ({ baseUrl: fake.baseUrl, apiKey: 'fake', model: 'future-model', reasoningEffort: effort }))
+    const recorded: ResolvedReasoning[] = []
+    fake.setResponder(() => '完成')
+    const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '测试', tools: [], onReasoning: value => recorded.push(value) })
+    try {
+      await session.prompt('测试')
+      expect(session.getLastAssistantText()).toBe('完成')
+      expect(fake.requests.at(-1)?.reasoning_effort).toBe(effort)
+      expect(recorded.at(-1)).toMatchObject({ requested: effort, parameters: { reasoning_effort: effort } })
+      expect(recorded.at(-1)?.reported).toBeUndefined()
+    } finally { session.dispose() }
   })
 
   it('可信Chat Completions适配发送原生开关与档位，记录全部实际参数', async () => {
@@ -127,12 +142,13 @@ describe('U4 推理强度解析与最终请求', () => {
 
   it('接口拒绝档位只发一次，不降档或移除参数重试', async () => {
     const host = new PiHost(path.join(tmp.dir, 'reject'), () => ({ baseUrl: fake.baseUrl, apiKey: 'fake', model: 'proxy', reasoningEffort: 'high' }))
-    fake.setResponder(() => ({ status: 400, body: '{"error":{"message":"unsupported reasoning_effort high"}}' }))
+    fake.setResponder(() => ({ status: 400, body: '{"error":{"message":"unsupported reasoning_effort ultra"}}' }))
     const start = fake.requests.length
-    const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '测试', tools: [] })
+    const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '测试', tools: [], reasoningEffort: 'ultra' })
     try {
       await session.prompt('测试拒绝')
       expect(fake.requests.length - start).toBe(1)
+      expect(fake.requests.at(-1)?.reasoning_effort).toBe('ultra')
       expect(session.messages.at(-1)).toMatchObject({ stopReason: 'error', errorMessage: expect.stringContaining('reasoning_effort') })
     } finally { session.dispose() }
   })

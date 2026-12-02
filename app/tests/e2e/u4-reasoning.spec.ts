@@ -4,6 +4,7 @@ import { test, expect, callOnPage } from './file-fixture'
 import { launch, selectOption, shot } from './helpers'
 import { agentScript, isAgentRequest, startFakeLlm } from '../helpers/fake-llm'
 import { localDay } from '../../electron/util/time'
+import { REASONING_EFFORTS } from '../../shared/reasoning'
 
 test('全局档位、连接测试和本对话覆盖实际发送；详情与深浅窄窗', async ({ jot }) => {
   const { page, call } = jot
@@ -14,9 +15,8 @@ test('全局档位、连接测试和本对话覆盖实际发送；详情与深�
     await page.getByTestId('model-base-url').fill(fake.baseUrl)
     await page.getByTestId('model-name').fill('reasoning-proxy')
     await page.getByTestId('model-advanced').locator('summary').click()
-    await expect(page.getByTestId('model-reasoning-unverified')).toBeVisible()
     await page.getByTestId('model-reasoning-effort').click()
-    await expect(page.getByTestId('select-options').getByRole('option')).toHaveCount(4)
+    await expect(page.getByTestId('select-options').getByRole('option')).toHaveCount(REASONING_EFFORTS.length + 1)
     await page.keyboard.press('Escape')
     await selectOption(page, 'model-reasoning-effort', 'high')
     expect(fake.requests).toHaveLength(0)
@@ -32,7 +32,7 @@ test('全局档位、连接测试和本对话覆盖实际发送；详情与深�
     await expect(page.getByTestId('agent-reasoning-effort')).toHaveText('高')
     await page.getByTestId('agent-reasoning-effort').click()
     await expect(page.getByTestId('app-dialog')).toHaveCount(0)
-    await expect(page.getByTestId('agent-reasoning-options').getByRole('button')).toHaveText(['不指定', '低', '中', '高'])
+    await expect(page.getByTestId('agent-reasoning-options').getByRole('button')).toHaveCount(REASONING_EFFORTS.length + 1)
     await expect(page.getByTestId('agent-reasoning-options').locator('[data-value="auto"]')).toHaveCount(1)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('agent-reasoning-effort')).toHaveAttribute('data-value', 'high')
@@ -129,7 +129,8 @@ test('直接选择跨重启恢复，显示实际档位并继承模型配置；�
     await expect(next.getByTestId('agent-reasoning-options').locator('[data-value="auto"]')).toHaveCount(1)
     await expect(next.getByTestId('agent-reasoning-options').locator('[data-value="off"]')).toBeVisible()
     await expect(next.getByTestId('agent-reasoning-options').locator('[data-value="xhigh"]')).toBeVisible()
-    await expect(next.getByTestId('agent-reasoning-options').locator('[data-value="max"]')).toHaveCount(0)
+    await expect(next.getByTestId('agent-reasoning-options').locator('[data-value="max"]')).toBeVisible()
+    await expect(next.getByTestId('agent-reasoning-options').locator('[data-value="ultra"]')).toBeVisible()
     await next.keyboard.press('Escape')
   } finally { await resumed?.close(); await fake.close() }
 })

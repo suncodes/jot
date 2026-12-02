@@ -18,7 +18,7 @@ export type JobHandler = (payload: Record<string, unknown>, ctx: JobContext) => 
 
 interface JobRow {
   id: string; type: JobType; payload: string; dedupe_key: string | null; state: JobState; attempts: number; model_waits: number
-  next_run_at: number; error: string | null; target: string | null
+  next_run_at: number; error: string | null; target: string | null; updated_at: number
 }
 
 /** 普通错误的重试间隔；三次之后标记为失败 */
@@ -28,6 +28,7 @@ const MODEL_WAIT_MS = [30_000, 60_000, 120_000, 300_000]
 
 const toInfo = (r: JobRow): JobInfo => ({
   jobId: r.id, type: r.type, target: r.target ?? undefined, state: r.state, attempts: r.attempts,
+  stateChangedAt: new Date(r.updated_at).toISOString(),
   nextRunAt: r.state === 'queued' || r.state === 'waiting-model' ? new Date(r.next_run_at).toISOString() : undefined,
   error: r.error ?? undefined,
   execution: (JSON.parse(r.payload) as { execution?: AiExecution }).execution,
@@ -93,7 +94,8 @@ export class JobQueue {
 
   /** 库打开后调用：上次没跑完的任务重新排队，然后开始执行 */
   start(): void {
-    this.db.prepare("UPDATE jobs SET state = 'queued', next_run_at = ? WHERE state = 'running'").run(this.now())
+    const now = this.now()
+    this.db.prepare("UPDATE jobs SET state = 'queued', next_run_at = ?, updated_at = ? WHERE state = 'running'").run(now, now)
     this.pruneFinished()
     this.started = true
     this.schedule()
@@ -110,11 +112,18 @@ export class JobQueue {
     await this.loop.catch(() => {})
   }
 
-  /** 排一个任务。dedupeKey 相同且还没结束的任务不重复排。 */
-  enqueue(type: JobType, payload: Record<string, unknown>, opts: { dedupeKey?: string; runAt?: number; target?: string } = {}): string {
+  /** 默认合并未结束任务。忙时收到跟进请求则合并到下一个等候任务。 */
+  enqueue(type: JobType, payload: Record<string, unknown>, opts: { dedupeKey?: string; runAt?: number; target?: string; afterRunning?: boolean } = {}): string {
     if (opts.dedupeKey) {
-      const existing = this.db.prepare("SELECT id FROM jobs WHERE dedupe_key = ? AND state IN ('queued', 'running', 'waiting-model')").get(opts.dedupeKey) as { id: string } | undefined
-      if (existing) return existing.id
+      const existing = this.db.prepare("SELECT id, payload FROM jobs WHERE dedupe_key = ? AND state IN ('queued', 'running', 'waiting-model') AND (state <> 'running' OR ? = 0)")
+        .get(opts.dedupeKey, opts.afterRunning ? 1 : 0) as Pick<JobRow, 'id' | 'payload'> | undefined
+      if (existing) {
+        if (opts.afterRunning && payload.force === true) {
+          this.db.prepare('UPDATE jobs SET payload = ? WHERE id = ?')
+            .run(JSON.stringify({ ...JSON.parse(existing.payload), ...payload }), existing.id)
+        }
+        return existing.id
+      }
     }
     const id = ulid()
     const now = this.now()

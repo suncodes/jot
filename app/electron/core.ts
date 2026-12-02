@@ -308,11 +308,10 @@ export class Core {
       if (checking) return
       checking = true
       this.ticking = (async () => {
-        const activity = this.activity.tick()
-        try {
-          await this.daily.tick().catch((e) => console.warn('[core] 日总结定时检查出错：', e instanceof Error ? e.message : e))
-          await this.maintenance.tick().catch((e) => console.warn('[core] 系统维护出错：', e instanceof Error ? e.message : e))
-        } finally { await activity }
+        await this.activity.tick()
+        await this.idle()
+        await this.daily.tick().catch((e) => console.warn('[core] 日总结定时检查出错：', e instanceof Error ? e.message : e))
+        await this.maintenance.tick().catch((e) => console.warn('[core] 系统维护出错：', e instanceof Error ? e.message : e))
       })().finally(() => { checking = false })
     }
     this.scheduleTimer = setInterval(tick, 60_000)

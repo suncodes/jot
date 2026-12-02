@@ -1,11 +1,12 @@
 import { localIso } from '../util/time'
 import { activityText } from './system'
 import { jsonObject } from './read'
+import { assistantEvidence, textBlocks, toolEvidence, toolOutput } from './session-evidence'
 import type { ActivityCli } from '@shared/activity'
 import type { ActivityEvent, SessionContext } from './types'
 
 type Fields = Record<string, unknown>
-type SessionItem = Pick<ActivityEvent, 'description' | 'files' | 'tokens' | 'commitPrefix'>
+type SessionItem = Pick<ActivityEvent, 'description' | 'files' | 'tokens' | 'commitPrefix' | 'evidence'>
 
 export const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {}
 export const string = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined
@@ -17,16 +18,20 @@ export function sessionTime(value: unknown): string | undefined {
   return Number.isFinite(date.getTime()) ? localIso(date) : undefined
 }
 
-function textBlocks(value: unknown): string {
-  if (typeof value === 'string') return value
-  return array(value).map(fields).filter(block => ['text', 'input_text', 'output_text'].includes(String(block.type))).map(block => string(block.text) ?? '').join('\n')
-}
-
 function userTask(value: unknown, ctx: SessionContext): SessionItem[] {
-  const text = activityText(textBlocks(value))
+  const text = activityText(textBlocks(value).join('\n'))
   if (!text || /^<(?:environment_context|permissions|collaboration_mode|user_info|system|skill|local-command)/i.test(text) || text === ctx.userMessage) return []
   ctx.userMessage = text
+  ctx.assistantMessage = undefined
+  ctx.assistantMessageCandidate = undefined
   return [{ description: '用户任务 · ' + text }]
+}
+
+function assistantResult(value: unknown, ctx: SessionContext): SessionItem[] {
+  const text = assistantEvidence(textBlocks(value).join('\n'))
+  if (!text || text === ctx.assistantMessage) return []
+  ctx.assistantMessage = text
+  return [{ description: '会话结论 · ' + text, evidence: 'assistant' }]
 }
 
 function usage(value: unknown): number | undefined {
@@ -71,15 +76,21 @@ function toolResult(ctx: SessionContext, id: unknown, value: unknown, explicitEr
   const tool = ctx.tools?.[key]
   if (!tool) return []
   delete ctx.tools![key]
-  const output = textBlocks(value)
-  const exit = /(?:^(?:Exit code:|Process exited with code)\s*)(-?\d+)/mi.exec(output)?.[1]
-  const error = explicitError === true || exit !== undefined && Number(exit) !== 0
-  const success = explicitError === false || exit === '0' || /^(?:Success\. Updated the following files:|Successfully (?:wrote|replaced)|Updated successfully)/mi.test(output)
+  const { texts, exitCodes, running, failed } = toolOutput(value)
+  const error = explicitError === true || failed || exitCodes.some(code => code !== 0)
+  const success = !running && (explicitError === false || exitCodes.includes(0)
+    || texts.some(output => /^(?:Success\. Updated the following files:|Successfully (?:wrote|replaced)|Updated successfully)/mi.test(output)))
   const action = tool.validation ? '执行检查 · ' + tool.validation : (tool.files?.length ? '文件操作 · ' : '工具调用 · ') + tool.name
-  const description = action
-    + (error ? ' · 失败' : success ? ' · 成功' : ' · 结果已记录')
-  const commitPrefix = tool.gitCommit && success && !error ? /^\[[^\]\r\n]+ ([0-9a-f]{7,64})\]\s/m.exec(output)?.[1] : undefined
-  return [{ description, files: success && !error ? tool.files : undefined, commitPrefix }]
+  const status = error ? '失败' : running ? '进行中' : success ? '成功' : '结果已记录'
+  const commitPrefix = tool.gitCommit && success && !error
+    ? texts.map(output => /^\[[^\]\r\n]+ ([0-9a-f]{7,64})\]\s/m.exec(output)?.[1]).find(Boolean)
+    : undefined
+  const files = success && !error ? tool.files : undefined
+  const snippet = toolEvidence(texts)
+  const label = action + ' · ' + status
+  const items: SessionItem[] = [{ description: label, files, commitPrefix }]
+  if (snippet) items.push({ description: '工具结果 · ' + label + ' · ' + snippet, evidence: 'tool' })
+  return items
 }
 
 function codex(entry: Fields, ctx: SessionContext): SessionItem[] {
@@ -87,6 +98,7 @@ function codex(entry: Fields, ctx: SessionContext): SessionItem[] {
   if (entry.type === 'session_meta') {
     ctx.id = string(payload.id ?? payload.session_id) ?? ctx.id
     ctx.cwd = string(payload.cwd) ?? ctx.cwd
+    ctx.model = string(payload.model) ?? ctx.model
     return []
   }
   if (entry.type === 'turn_context') {
@@ -99,7 +111,15 @@ function codex(entry: Fields, ctx: SessionContext): SessionItem[] {
   }
   if (entry.type === 'event_msg') {
     if (payload.type === 'user_message') return userTask(payload.message, ctx)
-    if (payload.type === 'task_started') ctx.userMessage = undefined
+    if (payload.type === 'agent_message' && payload.phase === 'final_answer') return assistantResult(payload.message, ctx)
+    if (payload.type === 'task_started') {
+      ctx.userMessage = undefined
+      ctx.assistantMessage = undefined
+      ctx.assistantMessageCandidate = undefined
+    }
+    if (payload.type === 'task_complete' || payload.type === 'turn_complete') {
+      return assistantResult(payload.last_agent_message ?? ctx.assistantMessageCandidate, ctx)
+    }
     if (payload.type === 'token_count' && !ctx.usageRecords) {
       const info = fields(payload.info)
       const total = usage(info.total_token_usage)
@@ -111,7 +131,14 @@ function codex(entry: Fields, ctx: SessionContext): SessionItem[] {
   }
   if (entry.type !== 'response_item') return []
   if (payload.type === 'message' && payload.role === 'user') return userTask(payload.content, ctx)
-  if (payload.type === 'function_call' || payload.type === 'custom_tool_call') toolCall(ctx, payload.call_id, payload.name, payload.arguments ?? payload.input)
+  if (payload.type === 'message' && payload.role === 'assistant') {
+    if (payload.phase === 'final_answer') return assistantResult(payload.content, ctx)
+    if (payload.phase === undefined || payload.phase === null) ctx.assistantMessageCandidate = assistantEvidence(textBlocks(payload.content).join('\n'))
+  }
+  if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+    ctx.assistantMessageCandidate = undefined
+    toolCall(ctx, payload.call_id, payload.name, payload.arguments ?? payload.input)
+  }
   if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
     return toolResult(ctx, payload.call_id, payload.output)
   }
@@ -130,6 +157,10 @@ function messageItems(message: Fields, ctx: SessionContext): SessionItem[] {
   if (message.role === 'assistant') {
     ctx.model = string(message.model) ?? ctx.model
     items.push(...usageItem(message.usage))
+    const hasToolCall = array(message.content).some(value => ['tool_use', 'toolCall'].includes(String(fields(value).type)))
+    if (!hasToolCall && !['tool_use', 'toolUse', 'aborted', 'error', 'max_tokens', 'length'].includes(String(message.stop_reason ?? message.stopReason))) {
+      items.push(...assistantResult(message.content, ctx))
+    }
   }
   return items
 }
@@ -159,5 +190,6 @@ export function sessionItems(cli: ActivityCli, entry: Fields, ctx: SessionContex
     const status = string(tool.status)
     items.push(...toolResult(ctx, tool.id, tool.result, status === 'success' ? false : status === 'error' ? true : undefined))
   }
+  if (!['thinking', 'in_progress', 'error'].includes(String(entry.status))) items.push(...assistantResult(entry.content, ctx))
   return items
 }

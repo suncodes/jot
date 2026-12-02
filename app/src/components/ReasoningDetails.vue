@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { ResolvedReasoning } from '@shared/reasoning'
-import { t } from '@/strings'
+import { reasoningEffortLabel, t } from '@/strings'
 defineProps<{ reasoning: ResolvedReasoning }>()
 </script>
 <template>
   <dl class="reasoning-details small" data-testid="reasoning-details">
-    <dt>{{ t.reasoning.requested }}</dt><dd>{{ t.reasoning.labels[reasoning.requested] }}</dd>
+    <dt>{{ t.reasoning.requested }}</dt><dd>{{ reasoningEffortLabel(reasoning.requested) }}</dd>
     <dt>{{ t.reasoning.source }}</dt><dd>{{ t.reasoning.sources[reasoning.source] }}</dd>
     <dt>{{ t.reasoning.parameter }}</dt><dd class="selectable">{{ reasoning.parameters ? Object.entries(reasoning.parameters).map(([name, value]) => name + ': ' + JSON.stringify(value)).join('；') : reasoning.requested === 'auto' ? t.reasoning.noParameter : t.reasoning.notSent }}</dd>
     <dt>{{ t.reasoning.reported }}</dt><dd>{{ reasoning.reported ?? t.reasoning.notReported }}</dd>

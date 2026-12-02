@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import { MODEL_PROTOCOLS } from '@shared/model-protocol'
 import { MODEL_BUDGET_BOUNDS } from '@shared/model-budget'
-import { REASONING_EFFORTS } from '@shared/reasoning'
+import { REASONING_EFFORT_MAX_LENGTH, REASONING_EFFORT_PATTERN } from '@shared/reasoning'
 
 export const modelId = z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/)
+export const reasoningEffort = z.string().trim().max(REASONING_EFFORT_MAX_LENGTH)
+  .regex(REASONING_EFFORT_PATTERN, '请填写单行推理档位')
 export const modelBaseUrl = z.string().trim().url().refine(value => {
   try {
     const url = new URL(value)
@@ -19,7 +21,7 @@ export const modelDiscoveryInput = z.object({
 export const modelBudgetFields = {
   contextWindow: z.number().int().min(MODEL_BUDGET_BOUNDS.contextWindow.min).max(MODEL_BUDGET_BOUNDS.contextWindow.max).optional(),
   compactionThreshold: z.union([z.literal(0.6), z.literal(0.7), z.literal(0.8)]).optional(),
-  reasoningEffort: z.enum(REASONING_EFFORTS),
+  reasoningEffort,
 }
 export const modelCatalogInput = z.object({
   channels: z.array(z.object({

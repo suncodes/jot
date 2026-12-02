@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import { planWorkReport, type WorkReportRequest, type WorkReportSource } from '@shared/work-reports'
 import { JotError } from '@shared/result'
+import { activityDocuments, activityReportMaterial, readActivity } from '../activity/documents'
+import { readPage, type ReadRange } from '../agent/read-page'
 import type { Core } from '../core'
 
 export class WorkReportService {
@@ -11,6 +13,23 @@ export class WorkReportService {
   async prepare(source: WorkReportSource, request: WorkReportRequest) {
     const paths = source.kind === 'paths' ? source.paths : await this.profilePaths(source)
     return planWorkReport(paths, request, this.core.now())
+  }
+
+  async activity(date: string, range: ReadRange, allowed: (path: string) => boolean, signal?: AbortSignal) {
+    await this.core.idle()
+    return this.core.mutate(async () => {
+      const blocks: string[] = []
+      for (const doc of activityDocuments(this.core.index, date)) {
+        signal?.throwIfAborted()
+        if (!allowed(doc.path)) continue
+        const current = await readActivity(this.core.vault, doc.path)
+        if (!current) continue
+        const material = activityReportMaterial(current)
+        if (material) blocks.push('来源文件 · ' + doc.path + '\n' + material)
+      }
+      const { text, next } = readPage({ body: blocks.join('\n\n'), bodyStartLine: 1 }, range)
+      return { date, text, nextRead: next ? { date, ...next } : null }
+    })
   }
 
   private async profilePaths(source: Extract<WorkReportSource, { kind: 'profile' }>) {

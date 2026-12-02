@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import { ACTIVITY_DIRECTORY, ACTIVITY_PROPERTY, isActivityDocument } from '@shared/activity'
 import { JotError } from '@shared/result'
 import type { Doc } from '@shared/types'
+import type { IndexService } from '../index/index'
 import { localIso } from '../util/time'
 import { stringifyDoc } from '../vault/frontmatter'
 import type { VaultService } from '../vault/vault'
@@ -12,6 +13,8 @@ const facts = /<!-- jot-activity:facts -->\n([\s\S]*?)\n<!-- \/jot-activity:fact
 const summary = /<!-- jot-activity:summary -->\n([\s\S]*?)\n<!-- \/jot-activity:summary -->/
 const entries = /<!-- jot-event ([a-f0-9]{64}) ([a-f0-9]{64}|-) (\d+) ([\w-]+) -->/g
 const factTitle = '## 已采集记录'
+const usageHeader = /^使用情况 · .+\n+/m
+const reportFact = /^- \d{2}:\d{2}:\d{2} · (?:(?:本机提交|仓库提交) · |[^·\n]+ · (?:会话结论|工具结果) · )/
 const markdown = (text: string): string => text.replace(/[\\`*_[\]{}<>|]/g, '\\$&')
 
 export function activityPath(date: string, repository?: ActivityRepository): string {
@@ -44,6 +47,7 @@ function factLine(event: ActivityEvent): string {
     event.author ? '作者 ' + event.author : '',
     event.session ? '会话 ' + event.session : '',
     event.source ? '来源 ' + event.source : '',
+    event.cwd ? '工作目录 ' + activityText(event.cwd, 700) : '',
     event.model ? '模型 ' + event.model : '',
     event.tokens ? 'Token ' + event.tokens : '',
   ].filter(Boolean)
@@ -72,10 +76,53 @@ export function activityMaterial(doc: Doc, full: boolean): { text: string; previ
   const content = facts.exec(doc.body)?.[1] ?? ''
   const events = [...content.matchAll(entries)]
   const through = events.at(-1)?.[1]
-  const last = full ? undefined : events.find(event => event[1] === doc.properties?.activity_summary_through)
+  const previous = full ? undefined : summary.exec(doc.body)?.[1]
+  const last = previous ? events.find(event => event[1] === doc.properties?.activity_summary_through) : undefined
   const start = last ? content.indexOf('\n- ', last.index + last[0].length) : 0
-  const text = !through || start < 0 ? '' : content.slice(start).replace(/ <!-- jot-event .*? -->/g, '').trim()
-  return { text, through, previous: last ? summary.exec(doc.body)?.[1] : undefined }
+  const text = !through || start < 0 ? '' : content.slice(start).replace(/ <!-- jot-event .*? -->/g, '').replace(usageHeader, '').trim()
+  return { text, through, previous: last ? previous : undefined }
+}
+
+export function isActivityAppend(previous: Doc, current: Doc): boolean {
+  const original = facts.exec(previous.body)?.[1]?.replace(usageHeader, '')
+  const updated = facts.exec(current.body)?.[1]?.replace(usageHeader, '')
+  return original !== undefined && (updated === original || updated?.startsWith(original + '\n') === true)
+    && summary.exec(previous.body)?.[1] === summary.exec(current.body)?.[1]
+    && previous.properties?.activity_summary_through === current.properties?.activity_summary_through
+    && previous.properties?.activity_summary_body === current.properties?.activity_summary_body
+    && previous.properties?.activity_repository === current.properties?.activity_repository
+    && previous.properties?.activity_date === current.properties?.activity_date
+}
+
+export function canWriteActivitySummary(document: Doc): boolean {
+  const previous = summary.exec(document.body)?.[1]
+  return previous === undefined || activityId(previous) === document.properties?.activity_summary_body
+}
+
+export function activityDocuments(index: IndexService, date: string) {
+  return index.allDocs().filter(doc => isActivityDocument(doc.properties) && doc.properties?.activity_date === date
+    && doc.path.startsWith(ACTIVITY_DIRECTORY + '/'))
+}
+
+function factBlocks(text: string): string[] {
+  return text.split(/(?=^- \d{2}:\d{2}:\d{2} · )/m)
+}
+
+/** 先提供成果和提交，任务目标与常规执行记录随后作为背景。 */
+export function prioritizeActivityMaterial(text: string): string {
+  const primary: string[] = [], context: string[] = []
+  for (const block of factBlocks(text)) {
+    if (reportFact.test(block)) primary.push(block.trimEnd())
+    else if (/^- \d{2}:\d{2}:\d{2} · /.test(block) && !/^- [^·]+ · [^·]+ · 模型用量(?: · |$)/.test(block)) context.push(block.trimEnd())
+  }
+  return [...primary, ...context].filter(Boolean).join('\n')
+}
+
+/** 两种日报取同一份活动摘要和摘要之后的成果记录。 */
+export function activityReportMaterial(doc: Doc): string {
+  const saved = summary.exec(doc.body)?.[1]?.replace(/^## AI 活动摘要\s+/, '').trim()
+  const pending = factBlocks(activityMaterial(doc, !saved).text).filter(block => reportFact.test(block)).join('').trim()
+  return [saved && '已保存的活动摘要\n' + saved, pending && '待核对的活动证据\n' + pending].filter(Boolean).join('\n\n')
 }
 
 export async function writeFacts(vault: VaultService, rel: string, date: string, events: ActivityEvent[], repository?: ActivityRepository): Promise<boolean> {
@@ -91,7 +138,7 @@ export async function writeFacts(vault: VaultService, rel: string, date: string,
   })
   if (!added.length) return false
   const separator = '\n'
-  const content = existing.replace(/^使用情况 · .+\n+/m, '') + separator + added.map(factLine).join(separator)
+  const content = existing.replace(usageHeader, '') + separator + added.map(factLine).join(separator)
   const counts = usageLine(content)
   const rendered = counts ? content.replace(factTitle, factTitle + '\n\n使用情况 · ' + counts + '\n') : content
   const section = '<!-- jot-activity:facts -->\n' + rendered + '\n<!-- /jot-activity:facts -->'
@@ -106,7 +153,7 @@ export async function writeFacts(vault: VaultService, rel: string, date: string,
 
 export async function writeActivitySummary(vault: VaultService, document: Doc, text: string, tags: string[], model: string, through?: string): Promise<void> {
   const previous = summary.exec(document.body)
-  if (previous && activityId(previous[1]!) !== document.properties?.activity_summary_body) {
+  if (!canWriteActivitySummary(document)) {
     throw new JotError('CONFLICT', '活动摘要已被手动编辑，已保留现有正文')
   }
   const body = '## AI 活动摘要\n\n' + text.replace(/<!--\s*\/?jot-activity:/gi, '&lt;!-- jot-activity:').trim()

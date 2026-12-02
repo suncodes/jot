@@ -76,6 +76,7 @@ export interface AppExtensionAiPlugin {
   description: string
   files: string[]
   issues: string[]
+  updateAvailable: boolean
   installation:
     | { kind: 'missing' }
     | { kind: 'installed'; source: 'bundled' | 'vault'; enabled: boolean; issues: string[] }

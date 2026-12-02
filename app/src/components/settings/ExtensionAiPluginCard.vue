@@ -6,7 +6,7 @@ import { t } from '@/strings'
 const { info, busy = false, selectable = false, selected = false } = defineProps<{
   info: AppExtensionAiPlugin; busy?: boolean; selectable?: boolean; selected?: boolean
 }>()
-const emit = defineEmits<{ 'update:selected': [value: boolean]; install: []; manage: [id: string] }>()
+const emit = defineEmits<{ 'update:selected': [value: boolean]; preview: [action: 'install' | 'update']; uninstall: [id: string]; manage: [id: string] }>()
 const labels = t.extensionAi
 const canInstall = computed(() => info.installation.kind === 'missing' && !info.issues.length)
 const status = computed(() => info.installation.kind === 'installed'
@@ -20,8 +20,15 @@ const status = computed(() => info.installation.kind === 'installed'
     <code v-if="info.id" class="small selectable">{{ info.id }}</code>
     <p class="small muted">{{ labels.independentHint }}</p>
     <label v-if="selectable && canInstall" class="ai-plugin-choice"><input type="checkbox" :checked="selected" :disabled="busy" data-testid="extension-ai-select" @change="emit('update:selected', ($event.target as HTMLInputElement).checked)" />{{ labels.together }}</label>
-    <button v-else-if="!selectable && canInstall" :disabled="busy" data-testid="extension-ai-install" @click="emit('install')">{{ labels.install }}</button>
-    <button v-else-if="info.id && info.installation.kind !== 'missing'" class="ghost" :disabled="busy" data-testid="extension-ai-manage" @click="emit('manage', info.id)">{{ labels.manage }}</button>
+    <div v-else class="settings-actions ai-plugin-actions">
+      <button v-if="!selectable && canInstall" :disabled="busy" data-testid="extension-ai-install" @click="emit('preview', 'install')">{{ labels.install }}</button>
+      <template v-if="!selectable && info.id && info.installation.kind === 'installed' && info.installation.source === 'vault'">
+        <button :disabled="busy || !info.updateAvailable" :title="info.updateAvailable ? labels.updateAvailable : info.issues[0] ?? labels.upToDate"
+          data-testid="extension-ai-update" @click="emit('preview', 'update')">{{ labels.update }}</button>
+        <button :disabled="busy" data-testid="extension-ai-uninstall" @click="emit('uninstall', info.id)">{{ labels.uninstall }}</button>
+      </template>
+      <button v-if="info.id && info.installation.kind !== 'missing'" class="ghost" :disabled="busy" data-testid="extension-ai-manage" @click="emit('manage', info.id)">{{ labels.manage }}</button>
+    </div>
     <p v-if="info.installation.kind === 'occupied'" class="settings-error" role="alert">{{ info.installation.reason }}</p>
     <p v-for="issue in info.issues" :key="issue" class="settings-error" role="alert">{{ issue }}</p>
     <template v-if="info.installation.kind === 'installed'"><p v-for="issue in info.installation.issues" :key="issue" class="settings-error">{{ issue }}</p></template>
@@ -33,6 +40,7 @@ const status = computed(() => info.installation.kind === 'installed'
 .ai-plugin-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); margin-bottom:var(--space-3); }
 .ai-plugin-heading h3 { margin:0; }
 .ai-plugin-card .ai-plugin-choice { display:flex; align-items:center; gap:var(--space-2); }
+.ai-plugin-actions { flex-wrap:wrap; }
 .ai-plugin-card details { margin-top:var(--space-3); }
 .ai-plugin-card summary { cursor:pointer; width:fit-content; }
 .ai-plugin-card ul { max-height:160px; overflow:auto; padding-left:var(--space-4); }

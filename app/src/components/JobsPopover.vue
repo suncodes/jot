@@ -11,7 +11,7 @@ import { t } from '@/strings'
 const emit = defineEmits<{ close: []; archive: []; review: [] }>()
 const tabs = useTabsStore()
 const jobs = ref<JobInfo[]>([])
-const filter = ref<'all' | 'active' | 'waiting-model' | 'failed' | 'done'>('all')
+const filter = ref<'all' | 'active' | 'waiting-model' | 'failed' | 'done' | 'cancelled'>('all')
 const page = ref(1)
 const total = ref(0)
 const error = ref('')
@@ -23,7 +23,9 @@ const filters = computed(() => [
   { value: 'all' as const, label: t.jobs.all }, { value: 'active' as const, label: t.jobs.active },
   { value: 'waiting-model' as const, label: t.jobs.states['waiting-model'] }, { value: 'failed' as const, label: t.jobs.states.failed },
   { value: 'done' as const, label: t.jobs.recent },
+  { value: 'cancelled' as const, label: t.jobs.states.cancelled },
 ])
+const formatTime = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 let off: (() => void) | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let sequence = 0
@@ -87,12 +89,17 @@ onUnmounted(() => { off?.(); clearTimeout(timer); if (opener?.isConnected) opene
         <div v-else-if="!jobs.length" class="empty muted small">{{ busy ? t.library.loading : filter === 'all' ? t.jobs.empty : t.jobs.emptyFiltered }}</div>
         <article v-for="job in jobs" :key="job.jobId" class="job" data-testid="job" :data-state="job.state">
           <div class="job-line"><strong>{{ t.jobs.types[job.type] }}</strong><span class="state small" :class="job.state">{{ t.jobs.states[job.state] }}</span></div>
+          <p class="job-time muted small">
+            {{ t.jobs.stateTimes[job.state] }} · <time :datetime="job.stateChangedAt" data-testid="job-state-time">{{ formatTime(job.stateChangedAt) }}</time>
+          </p>
           <button v-if="canOpen(job)" class="ghost target" :title="job.target" @click="openTarget(job)">{{ job.target?.split('/').pop() }}<ArrowUpRight :size="13" /></button>
           <div v-else-if="job.target" class="target muted small">{{ job.target }}</div>
           <div v-if="job.error" class="error selectable small">{{ job.error }}</div>
           <div v-else-if="job.note" class="muted selectable small" data-testid="job-note">{{ job.note }}</div>
           <details v-if="job.execution" class="job-execution small" data-testid="job-execution"><summary>{{ t.reasoning.details }}</summary><p class="selectable">{{ t.capabilities.model }}：{{ job.execution.modelUse?.channelName ? job.execution.modelUse.channelName + ' / ' : '' }}{{ job.execution.modelUse?.name || job.execution.model }}</p><p v-if="job.execution.skillId" class="selectable">{{ t.capabilities.skills }}：{{ job.execution.skillId }}</p><ReasoningDetails v-if="job.execution.reasoning" :reasoning="job.execution.reasoning" /></details>
-          <div v-if="job.nextRunAt && job.state === 'waiting-model'" class="muted small">{{ t.jobs.nextRetry }} · {{ new Date(job.nextRunAt).toLocaleTimeString('zh-CN') }}</div>
+          <p v-if="job.nextRunAt && job.state === 'waiting-model'" class="job-time muted small">
+            {{ t.jobs.nextRetry }} · <time :datetime="job.nextRunAt">{{ formatTime(job.nextRunAt) }}</time>
+          </p>
           <div v-if="job.state !== 'done' && job.state !== 'cancelled'" class="operations"><button v-if="job.state !== 'running'" type="button" :disabled="!!action" data-testid="job-retry" @click="run(job, 'retry')">{{ t.common.retry }}</button><button type="button" class="ghost" :disabled="!!action" data-testid="job-cancel" @click="run(job, 'cancel')">{{ t.jobs.cancel }}</button></div>
         </article>
       </div>
@@ -117,6 +124,7 @@ h2 { margin:0; font-size:20px; font-weight:650; }
 .job { padding:var(--space-4) 0; border-bottom:1px solid var(--border); }
 .job-line { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); }
 .job-line strong { font-size:var(--font-size-ui); font-weight:550; }
+.job-time { margin:var(--space-1) 0 0; }
 .state { color:var(--text-muted); padding:2px var(--space-2); background:var(--bg-secondary); border-radius:var(--radius-s); }
 .state.failed, .error { color:var(--danger); }
 .state.waiting-model { color:var(--warning); }

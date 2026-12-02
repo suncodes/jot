@@ -43,7 +43,7 @@ const heading = computed(() => {
   const d = parseDay(date.value)
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${t.today.weekdays[d.getDay()]}`
 })
-const hasRecords = computed(() => !!view.value?.entries.length)
+const hasRecords = computed(() => !!(view.value?.entries.length || view.value?.hasActivity))
 const dailyPreview = computed(() => {
   const element = document.createElement('div')
   element.innerHTML = renderMarkdown(view.value?.daily?.body ?? '')
@@ -188,8 +188,8 @@ onUnmounted(() => {
     <template v-if="view">
       <div class="overview small muted" data-testid="today-overview">{{ t.today.overview(view.stats) }}</div>
       <div v-if="!filtered.length" class="empty faint" data-testid="today-empty">
-        <div>{{ t.today.empty }}</div>
-        <p class="small" data-testid="timeline-history-note">{{ t.today.currentFilesHint }}</p>
+        <div>{{ view.hasActivity && !view.entries.length ? t.today.activityOnly : t.today.empty }}</div>
+        <p v-if="!view.hasActivity || view.entries.length" class="small" data-testid="timeline-history-note">{{ t.today.currentFilesHint }}</p>
       </div>
       <ol v-else class="timeline-stream" data-object-list data-testid="timeline-stream" :aria-label="t.today.stream">
         <li v-for="e in filtered" :key="keyOf(e)" class="entry" :class="{ fresh: fresh.has(keyOf(e)) }" data-testid="today-entry" data-object-row :data-kind="e.kind" tabindex="0" role="button" @click="open(e, $event)" @keydown.self.enter.prevent="open(e, $event as unknown as MouseEvent)" @keydown.self.space.prevent="open(e, $event as unknown as MouseEvent)">

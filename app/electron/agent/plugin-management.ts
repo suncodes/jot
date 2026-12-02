@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import type { CapabilityCatalog, PluginImportPreview } from '@shared/capabilities'
+import { createHash, randomUUID } from 'node:crypto'
+import type { CapabilityCatalog, ManagedPlugin, PluginImportPreview } from '@shared/capabilities'
 import { JotError } from '@shared/result'
 import type { IndexService } from '../index/index'
 import type { VaultService } from '../vault/vault'
@@ -20,8 +20,30 @@ export async function setPluginEnabled(vault: VaultService, index: IndexService,
   return capabilityCatalog(vault, index, config)
 }
 
+export async function uninstallPlugin(vault: VaultService, plugin: ManagedPlugin | undefined): Promise<void> {
+  if (!plugin || plugin.source !== 'vault') throw new JotError('WRITE_DENIED', '只能卸载库内插件；预装插件可停用')
+  const config = await vault.getAssistantConfiguration()
+  config.enabledVaultPluginIds = config.enabledVaultPluginIds.filter(id => id !== plugin.id)
+  config.disabledSkillIds = config.disabledSkillIds.filter(id => !id.startsWith(plugin.id + ':'))
+  config.disabledAgentIds = config.disabledAgentIds.filter(id => !id.startsWith(plugin.id + ':'))
+  await vault.pluginFiles.remove(plugin.id, () => vault.saveAssistantConfiguration(config))
+}
+
+export function pluginFileHashes(entries: PackageEntry[]): Map<string, string> {
+  return new Map(entries.flatMap(entry => entry.data === null ? [] : [[entry.path, createHash('sha256').update(entry.data).digest('hex')]]))
+}
+
+export function pluginFileChanges(previous: Map<string, string>, next: Map<string, string>) {
+  const addedFiles: string[] = [], changedFiles: string[] = []
+  for (const [file, hash] of next) {
+    if (!previous.has(file)) addedFiles.push(file)
+    else if (previous.get(file) !== hash) changedFiles.push(file)
+  }
+  return { addedFiles: addedFiles.sort(), changedFiles: changedFiles.sort(), removedFiles: [...previous.keys()].filter(file => !next.has(file)).sort() }
+}
+
 export class PluginImporter {
-  private pending?: { token: string; vaultPath: string; id: string; entries: PackageEntry[]; updating?: string }
+  private pending?: { token: string; vaultPath: string; id: string; entries: PackageEntry[]; previous?: Map<string, string> }
 
   target(token: string): string { if (this.pending?.token !== token) throw new JotError('CONFLICT', '预览已失效'); return this.pending.id }
   clear(): void { this.pending = undefined }
@@ -44,11 +66,13 @@ export class PluginImporter {
       throw new JotError('CONFLICT', '插件标识已存在：' + pkg.id)
     }
     const tools = catalog.tools.filter(tool => !tool.loader && tool.enabled).map(tool => tool.id)
-    const skills = [...catalog.skills, ...pkg.skills.map(skill => ({ ...skill, enabled: true }))]
+    const skills = [...catalog.skills.filter(skill => !updating || skill.pluginId !== updating), ...pkg.skills.map(skill => ({ ...skill, enabled: true }))]
+    const previous = updating ? pluginFileHashes(await vault.pluginFiles.package(updating)) : undefined
+    const changes = previous ? pluginFileChanges(previous, pluginFileHashes(entries)) : { addedFiles: [], changedFiles: [], removedFiles: [] }
     const token = randomUUID()
-    this.pending = { token, vaultPath: vault.path, id: pkg.id, entries, updating }
+    this.pending = { token, vaultPath: vault.path, id: pkg.id, entries, previous }
     return {
-      token, updating, removedFiles: updating ? (await vault.pluginFiles.package(updating)).filter(entry => entry.data !== null && !entries.some(next => next.path === entry.path)).map(entry => entry.path) : [], id: pkg.id, name: pkg.manifest.name, description: pkg.manifest.description,
+      token, updating, ...changes, id: pkg.id, name: pkg.manifest.name, description: pkg.manifest.description,
       files: entries.filter(entry => entry.data !== null).map(entry => entry.path).sort(),
       issues: pluginDependencies(pkg, tools, skills),
     }
@@ -56,12 +80,23 @@ export class PluginImporter {
 
   async publish(vault: VaultService, index: IndexService, token: string, commit?: () => Promise<void>): Promise<void> {
     const pending = this.pending
-    if (!pending || pending.token !== token || pending.vaultPath !== vault.path) throw new JotError('CONFLICT', '插件预览已失效，请重新选择目录')
+    if (!pending || pending.token !== token || pending.vaultPath !== vault.path) throw new JotError('CONFLICT', '插件预览已失效，请重新预览')
     const catalog = await capabilityCatalog(vault, index)
-    if (!pending.updating && (catalog.plugins.some(plugin => plugin.id === pending.id)
-      || (await vault.pluginFiles.directoryNames()).some(name => name.toLowerCase() === pending.id))) throw new JotError('CONFLICT', '插件标识已存在')
-    if (pending.updating) await vault.pluginFiles.replace(pending.id, pending.entries, commit)
-    else await vault.pluginFiles.install(pending.id, pending.entries, commit)
+    if (pending.previous) {
+      if (!catalog.plugins.some(plugin => plugin.id === pending.id && plugin.source === 'vault')) {
+        throw new JotError('CONFLICT', '待更新的库内插件已变更，请重新预览')
+      }
+      const current = pluginFileHashes(await vault.pluginFiles.package(pending.id))
+      const changes = pluginFileChanges(pending.previous, current)
+      if (changes.addedFiles.length || changes.changedFiles.length || changes.removedFiles.length) {
+        throw new JotError('CONFLICT', '预览后插件内容有变更，请重新预览')
+      }
+      await vault.pluginFiles.replace(pending.id, pending.entries, commit)
+    } else {
+      if (catalog.plugins.some(plugin => plugin.id === pending.id)
+        || (await vault.pluginFiles.directoryNames()).some(name => name.toLowerCase() === pending.id)) throw new JotError('CONFLICT', '插件标识已存在')
+      await vault.pluginFiles.install(pending.id, pending.entries, commit)
+    }
     this.clear()
   }
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Type } from 'typebox'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadPi, PiHost } from '../../electron/agent/pi'
 import { startFakeLlm, type FakeLlm } from '../helpers/fake-llm'
 import { makeTmpDir } from '../helpers/tmp'
@@ -19,6 +19,33 @@ afterAll(async () => {
 })
 
 describe('Pi 宿主', () => {
+  it('max 档位使用十分钟请求限时，超时后报告请求错误', async () => {
+    const host = new PiHost(path.join(tmp.dir, 'timeout'), () => ({ baseUrl: fake.baseUrl, apiKey: 'fake', model: 'slow', reasoningEffort: 'max' }))
+    const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '测试', tools: [] })
+    const deadline = new AbortController()
+    const realTimeout = AbortSignal.timeout
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 600_000 ? deadline.signal : realTimeout(ms))
+    let release!: () => void
+    const delayed = new Promise<string>(resolve => { release = () => resolve('迟到的回答') })
+    const before = fake.requests.length
+    fake.setResponder(() => delayed)
+    try {
+      const pending = session.prompt('测试慢请求')
+      await expect.poll(() => fake.requests.length).toBe(before + 1)
+      expect(fake.requests.at(-1)?.reasoning_effort).toBe('max')
+      expect(timeout).toHaveBeenCalledWith(600_000)
+      deadline.abort(new DOMException('模型请求超时', 'TimeoutError'))
+      await pending
+      expect(session.messages.at(-1)).toMatchObject({ role: 'assistant', stopReason: 'error' })
+      expect(fake.requests.length).toBe(before + 1)
+    } finally {
+      timeout.mockRestore()
+      release()
+      await session.abort().catch(() => {})
+      session.dispose()
+    }
+  })
+
   it('官方接口精确模型使用 SDK 本地模型资料，创建会话不发网络请求', async () => {
     const before = fake.requests.length
     const host = new PiHost(path.join(tmp.dir, 'catalog'), () => ({ baseUrl: 'https://api.openai.com/v1', apiKey: 'fake', model: 'gpt-4o' }))

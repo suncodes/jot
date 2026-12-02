@@ -56,6 +56,8 @@ export interface PluginImportPreview {
   files: string[]
   issues: string[]
   updating?: string
+  addedFiles: string[]
+  changedFiles: string[]
   removedFiles?: string[]
 }
 

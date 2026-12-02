@@ -5,6 +5,7 @@ import { JotError } from '@shared/result'
 import type { DayView, TimelineEntry } from '@shared/types'
 import type { JobQueue } from '../jobs/queue'
 import { coverageNote, type AiExecutor, type AiExecution } from '../agent/executor'
+import { activityDocuments, activityReportMaterial, readActivity } from '../activity/documents'
 import type { StateStore } from '../state/state'
 import type { IndexService } from '../index/index'
 import { exists } from '../util/fs'
@@ -73,7 +74,7 @@ export class DailyPipeline {
   }
   async view(date: string): Promise<DayView> {
     const entries = await this.entries(date)
-    const view: DayView = { date, entries, stats: this.stats(entries) }
+    const view: DayView = { date, entries, stats: this.stats(entries), hasActivity: activityDocuments(this.deps.index, date).length > 0 }
     const path = pathOf(date)
     if (await exists(this.deps.vault.abs(path))) {
       const doc = await this.deps.vault.read({ path })
@@ -93,38 +94,49 @@ export class DailyPipeline {
       const previous = await exists(vault.abs(path)) ? await vault.read({ path }) : null
       if (previous && !opts.force) return 'kept' as const
       const entries = await this.entries(date)
-      if (!entries.length) return 'empty' as const
       const blocks: { start: number; end: number; header: string }[] = []
       let text = ''
+      const addSource = (header: string, source: string): void => {
+        if (!source) return
+        if (text) text += '\n\n'
+        const start = text.length
+        text += source
+        blocks.push({ start, end: text.length, header: header + '\n' })
+      }
+      const activitySources: { path: string; title: string }[] = []
+      for (const entry of activityDocuments(this.deps.index, date)) {
+        const document = await readActivity(vault, entry.path)
+        if (!document) continue
+        activitySources.push({ path: entry.path, title: entry.title })
+        addSource('活动材料 · ' + entry.path, activityReportMaterial(document))
+      }
+      if (!entries.length && !activitySources.length) return 'empty' as const
       for (const entry of entries) {
         if (entry.kind === 'file' || entry.kind === 'note') continue
         const source = entry.kind === 'conversation'
           ? (database.prepare("SELECT text FROM messages WHERE id=? AND role='user'").get(entry.messageId!) as { text: string }).text
           : (await vault.read({ path: entry.sourcePath! })).body.trim()
-        if (!source) continue
-        if (text) text += '\n\n'
-        const start = text.length
-        text += source
-        blocks.push({ start, end: text.length, header: '[' + entry.time + '] ' + entry.title + '\n'
-          + (entry.kind === 'conversation' ? '用户讨论（不代表完成）：' : '明确记录：') })
+        addSource('[' + entry.time + '] ' + entry.title + '\n'
+          + (entry.kind === 'conversation' ? '用户讨论（不代表完成）' : '明确记录'), source)
       }
-      return { entries, stats: this.stats(entries), text, blocks, previous: previous?.hash }
+      return { entries, stats: this.stats(entries), text, blocks, activitySources, previous: previous?.hash }
     })
     if (typeof prepared === 'string') return prepared
     const task = prepared.text ? await executor.prepare('daily', opts.signal, opts.onExecution) : undefined
     const contract = '仅返回JSON：{"oneLine":"一句话","done":["明确事项"],"highlights":["想法"],"followUps":["待跟进"]}。没有则空数组。'
     const result = task ? await task.mapReduce(prepared.text, DailyOutput, contract,
-      (part, offset) => '日期：' + date + '\n明确记录／讨论材料（当前正文）：\n<<<\n'
+      (part, offset) => '日期：' + date + '\n活动成果、明确记录和讨论材料（当前正文）\n<<<\n'
         + prepared.blocks.filter(block => block.end > offset && block.start < offset + part.length)
           .map(block => block.header + prepared.text.slice(Math.max(block.start, offset), Math.min(block.end, offset + part.length))).join('\n\n') + '\n>>>',
-      values => '日期：' + date + '\n汇总以下全部分段结果，保留明确事项与讨论的区别：\n' + JSON.stringify(values)) : undefined
-    const out = result?.value ?? DailyOutput.parse({ oneLine: '今天有资料更新，具体变化未确认。' })
+      values => '日期：' + date + '\n合并各段中重复的事项，保留较新状态、量化成果和限制，区分明确事项与讨论。\n' + JSON.stringify(values)) : undefined
+    const out = result?.value ?? DailyOutput.parse({ oneLine: prepared.activitySources.length
+      ? '当天有活动记录，具体成果待核对。' : '今天有资料更新，具体变化未确认。' })
     const execution = task?.execution
     let body = renderDaily(out, prepared.stats)
     const updates = prepared.entries.filter(e => e.kind === 'file' || e.kind === 'note')
     if (updates.length) body += '\n## 有更新的资料\n\n' + updates.map(e => '- ' + link(path, e.sourcePath!, e.title) + '：具体变化未确认').join('\n') + '\n'
-    const sources = prepared.entries.filter(e => e.sourcePath)
-    if (sources.length) body += '\n## 来源\n\n' + sources.map(e => '- ' + link(path, e.sourcePath!, e.title)).join('\n') + '\n'
+    const sources = [...prepared.activitySources, ...prepared.entries.flatMap(e => e.sourcePath ? [{ path: e.sourcePath, title: e.title }] : [])]
+    if (sources.length) body += '\n## 来源\n\n' + sources.map(e => '- ' + link(path, e.path, e.title)).join('\n') + '\n'
     const note = result && coverageNote(result.coverage)
     if (note) body += '\n> ' + note + ' 来源链接和数字仍包含当天全部记录。\n'
     return this.deps.mutate(async () => {
@@ -138,7 +150,7 @@ export class DailyPipeline {
   async request(date: string, force = false): Promise<{ jobId: string }> {
     const view = await this.view(date)
     if (view.daily && !force) throw new JotError('CONFLICT', '重新生成会替换现有日总结，请确认')
-    if (!view.entries.length) throw new JotError('INVALID_INPUT', '这一天没有可用记录')
+    if (!view.entries.length && !view.hasActivity) throw new JotError('INVALID_INPUT', '这一天没有可用记录')
     const previous = this.deps.jobs.latestByKey(jobKey(date))
     if (previous && ['queued', 'running', 'waiting-model'].includes(previous.state)) return { jobId: previous.jobId }
     if (previous?.state === 'failed') this.deps.jobs.cancel(previous.jobId)
@@ -154,7 +166,7 @@ export class DailyPipeline {
       const date = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i))
       if (!i && now.getHours() * 60 + now.getMinutes() < h * 60 + m) continue
       if (await exists(this.deps.vault.abs(pathOf(date))) || this.deps.jobs.latestByKey(jobKey(date))?.state === 'failed') continue
-      if (!(await this.entries(date)).length) continue
+      if (!activityDocuments(this.deps.index, date).length && !(await this.entries(date)).length) continue
       this.deps.jobs.enqueue('daily', { date }, { dedupeKey: jobKey(date), target: date })
       queued.push(date)
     }
@@ -165,7 +177,11 @@ export class DailyPipeline {
     const days = new Set<string>()
     const last = new Date(year!, monthNum!, 0).getDate()
     for (const doc of this.deps.index.allDocs()) {
-      if (isActivityDocument(doc.properties)) continue
+      if (isActivityDocument(doc.properties)) {
+        const date = doc.properties?.activity_date
+        if (typeof date === 'string' && date.startsWith(month + '-')) days.add(date)
+        continue
+      }
       for (const candidate of dateCandidates(doc)) {
         for (let d = 1; d <= last; d++) {
           const date = month + '-' + String(d).padStart(2, '0')

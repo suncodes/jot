@@ -1,8 +1,12 @@
 // 全局与单次对话共用的推理强度契约。
-export const REASONING_EFFORTS = ['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-export type ReasoningEffort = typeof REASONING_EFFORTS[number]
-export type ExplicitReasoningEffort = Exclude<ReasoningEffort, 'auto'>
-export const COMMON_REASONING_EFFORTS: readonly ReasoningEffort[] = ['auto', 'low', 'medium', 'high']
+export const REASONING_EFFORTS = ['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+export type BuiltInReasoningEffort = typeof REASONING_EFFORTS[number]
+export type ReasoningEffort = string
+export const REASONING_EFFORT_MAX_LENGTH = 64
+export const REASONING_EFFORT_PATTERN = /^[^\p{Cc}\u2028\u2029]+$/u
+export function isBuiltInReasoningEffort(value: ReasoningEffort): value is BuiltInReasoningEffort {
+  return REASONING_EFFORTS.some(effort => effort === value)
+}
 
 export interface ReasoningSelection {
   reasoningEffort?: ReasoningEffort

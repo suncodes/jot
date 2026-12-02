@@ -7,6 +7,7 @@ import { JotError } from '@shared/result'
 import { Type } from 'typebox'
 import type { VaultService } from '../vault/vault'
 import type { IndexService } from '../index/index'
+import { MODEL_REQUEST_TIMEOUT_MS } from '../llm/model-request'
 import { packageText, packageSegments } from '../vault/package-files'
 import { pluginFiles } from './plugins'
 import { capabilityCatalog } from './catalog'
@@ -177,7 +178,7 @@ export class AiExecutor {
       void session.abort().catch(() => {})
     }
     signal?.addEventListener('abort', stop, { once: true })
-    const timer = setTimeout(stop, 90_000); timer.unref()
+    const timer = setTimeout(stop, MODEL_REQUEST_TIMEOUT_MS); timer.unref()
     try {
       await Promise.race([session.prompt(input, { expandPromptTemplates: false }), cancelled])
       if (signal?.aborted) throw new JotError('CANCELLED', '任务已取消')

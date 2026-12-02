@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEvent } from '@shared/types'
 import { createWorkReportOptions, planWorkReport, type WorkReportPaths, type WorkReportPlan, type WorkReportProfiles, type WorkReportSource } from '@shared/work-reports'
 import { AgentFiles } from '../../electron/agent/files'
+import { activityPath, writeActivitySummary, writeFacts } from '../../electron/activity/documents'
+import { activityId } from '../../electron/activity/system'
 import { operationHelp, runOperation, type OperationContext } from '../../electron/agent/operations'
 import { agentScript, isAgentRequest } from '../helpers/fake-llm'
 import { testApp } from '../helpers/test-app'
@@ -124,7 +126,34 @@ describe('W4 工作报告配置与材料计划', () => {
       { source: explicit(), request: { kind: 'unknown' } },
       { source: explicit(), request: { kind: 'daily' }, path: 'content/任意.md' },
     ]) await expect(invoke('work_reports.prepare', invalid)).rejects.toThrow()
-    expect(operationHelp('work_reports')).toHaveLength(3)
+    expect(operationHelp('work_reports')).toHaveLength(4)
+  })
+
+  it('按指定日期读活动摘要与新增证据，遵守限定材料并可续读', async () => {
+    const date = '2026-11-24', at = date + 'T12:00:00+08:00', other = '2026-11-23'
+    const target = activityPath(date)
+    const initial = { key: activityId('starts'), at, description: '用户任务 · 启动验证', cwd: 'D:/fixture/项目', cli: 'Codex' as const }
+    await writeFacts(app.core.vault, target, date, [initial])
+    const current = await app.core.vault.read({ path: target })
+    await writeActivitySummary(app.core.vault, current, '独立样本验证进行中。', [], 'fixture', initial.key)
+    await writeFacts(app.core.vault, target, date, Array.from({ length: 14 }, (_, index) => ({
+      ...initial, key: activityId('evidence', String(index)), description: '工具结果 · 验证 ' + index + ' · ' + '复核数据。'.repeat(115),
+    })))
+    await writeFacts(app.core.vault, activityPath(other), other, [{ ...initial, key: activityId('other'), description: '会话结论 · 其他日期的工作' }])
+    await app.core.syncIndex()
+    type Material = { date: string; text: string; nextRead: { date: string; lineStart: number; columnStart: number } | null }
+    const first = await invoke<Material>('work_reports.activity', { date })
+    expect(first.text).toContain(target)
+    expect(first.text).toContain('独立样本验证进行中')
+    expect(first.text).toContain('工具结果 · 验证 0')
+    expect(first.text).not.toMatch(/启动验证|其他日期的工作/)
+    expect(first.nextRead).not.toBeNull()
+    const rest = await invoke<Material>('work_reports.activity', first.nextRead!)
+    expect(rest.text).toContain('工具结果 · 验证 13')
+    expect(rest.nextRead).toBeNull()
+    context.scope = { materials: [{ kind: 'file', value: activityPath(other) }] }
+    expect(await invoke<Material>('work_reports.activity', { date })).toEqual({ date, text: '', nextRead: null })
+    await expect(invoke('work_reports.activity', { date: '2026-02-30' })).rejects.toThrow()
   })
 })
 
@@ -271,16 +300,26 @@ describe('工作总结的完成前核对流程', () => {
     const request = { kind: 'daily' as const }, plan = await app.core.workReports.prepare(profileSource, request)
     const material = plan.days[0]!.draftPath
     app.write(material, '已完成接口静态检查，尚未真实联调；明日安排真实联调。原始计划和OKR目标未提供。')
+    const activity = activityPath(plan.date), validation = 'content/工程日志/接口验证.md'
+    app.write(validation, '以隔离数据完成 12 项验收，正式联调尚未开始。')
+    await writeFacts(app.core.vault, activity, plan.date, [{
+      key: activityId('acceptance'), at: plan.date + 'T17:00:00+08:00', cli: 'Codex',
+      description: '工具结果 · 已保存接口验证结果，来源 ' + validation,
+    }])
+    await app.core.syncIndex()
     const incomplete = '# 工作日报\n\n## 今日进展\n完成接口静态检查，真实联调尚未进行。'
-    const final = '# 工作日报\n\n## 今日计划\n未提供明确的原始计划。\n\n## 今日进展\n完成接口静态检查，真实联调尚未进行。\n\n## 明日计划\n按记录安排真实联调。\n\n## 今日 OKR 总结\n未提供当月目标，暂不归因到具体O/K。'
+    const sourceLink = path.posix.relative(path.posix.dirname(plan.path), validation).split('/').map(encodeURIComponent).join('/')
+    const final = '# 工作日报\n\n## 今日计划\n未提供明确的原始计划。\n\n## 今日进展\n完成接口静态检查，使用隔离数据通过 12 项验收。真实联调尚未进行。[验收记录](' + sourceLink + ')\n\n## 明日计划\n按记录安排真实联调。\n\n## 今日 OKR 总结\n未提供当月目标，暂不归因到具体O/K。'
     app.fake.setResponder(agentScript([
       () => ({ toolCall: { name: 'use_skill', arguments: { name: 'work-report:work-report', path: 'references/daily.md' } } }),
       () => ({ toolCall: { name: 'read', arguments: { path: material } } }),
+      () => ({ toolCall: { name: 'app_manage', arguments: { operation: 'work_reports.activity', args: { date: plan.date } } } }),
+      () => ({ toolCall: { name: 'read', arguments: { path: validation } } }),
       () => ({ toolCall: { name: 'app_manage', arguments: { operation: 'work_reports.write', args: { source: profileSource, request: plan.request, body: incomplete } } } }),
-      results => ({ toolCall: { name: 'read', arguments: { path: JSON.parse(results[2]!).path } } }),
-      () => ({ toolCall: { name: 'app_manage', arguments: { operation: 'work_reports.write', args: { source: profileSource, request: plan.request, body: final } } } }),
       results => ({ toolCall: { name: 'read', arguments: { path: JSON.parse(results[4]!).path } } }),
-      results => '已核对并保存 ' + JSON.parse(results[4]!).link + '。原始计划与OKR目标仍缺失。',
+      () => ({ toolCall: { name: 'app_manage', arguments: { operation: 'work_reports.write', args: { source: profileSource, request: plan.request, body: final } } } }),
+      results => ({ toolCall: { name: 'read', arguments: { path: JSON.parse(results[6]!).path } } }),
+      results => '已核对并保存 ' + JSON.parse(results[6]!).link + '。原始计划与OKR目标仍缺失。',
     ]))
     const id = app.core.agent.create().conversationId
     const { runId } = await app.call('agent:send', { conversationId: id, text: '$work-report:work-report 按今天草稿生成日报，并核对要求',
@@ -289,11 +328,15 @@ describe('工作总结的完成前核对流程', () => {
     const result = app.core.agent.get(id).messages.at(-1)!
     expect(result.error).toBeUndefined()
     expect(result.toolCalls?.every(call => call.ok)).toBe(true)
-    expect(result.toolCalls?.map(call => call.name)).toEqual(['use_skill', 'read', 'app_manage', 'read', 'app_manage', 'read'])
-    expect(result.toolCalls?.filter(call => call.name === 'app_manage').every(call => call.summary.startsWith('保存工作报告'))).toBe(true)
-    expect(result.toolCalls![3]!.output).not.toContain('## 明日计划')
-    expect(result.toolCalls![5]!.output).toContain('## 明日计划')
-    expect(result.toolCalls![5]!.output).toContain('暂不归因到具体O/K')
+    expect(result.toolCalls?.map(call => call.name)).toEqual(['use_skill', 'read', 'app_manage', 'read', 'app_manage', 'read', 'app_manage', 'read'])
+    expect(result.toolCalls![0]!.output).toContain('work_reports.activity')
+    const evidence = JSON.parse(result.toolCalls![2]!.output!)
+    expect(evidence.text).toContain(activity)
+    expect(evidence.text).toContain(validation)
+    expect(result.toolCalls![3]!.output).toContain('12 项验收')
+    expect(result.toolCalls![5]!.output).not.toContain('## 明日计划')
+    expect(result.toolCalls![7]!.output).toContain('## 明日计划')
+    expect(result.toolCalls![7]!.output).toContain('暂不归因到具体O/K')
     expect((await app.core.vault.read({ path: plan.path })).body).toBe(final)
     expect(fs.readFileSync(app.file(material), 'utf8')).toContain('原始计划和OKR目标未提供')
     expect(result.text).toContain('仍缺失')

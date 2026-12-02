@@ -28,6 +28,7 @@ export interface ActivityEvent {
   model?: string
   tokens?: number
   files?: string[]
+  evidence?: 'assistant' | 'tool'
   sha?: string
   commitPrefix?: string
   branch?: string
@@ -40,6 +41,8 @@ export interface SessionContext {
   cwd?: string
   model?: string
   tools?: Record<string, { name: string; files?: string[]; gitCommit?: boolean; validation?: string }>
+  assistantMessage?: string
+  assistantMessageCandidate?: string
   usage?: number
   usageRecords?: boolean
   userMessage?: string
@@ -51,6 +54,7 @@ export interface SessionCursor {
   mtime: number
   birthtime: number
   context: SessionContext
+  evidenceVersion?: number
 }
 
 export interface ActivityState {

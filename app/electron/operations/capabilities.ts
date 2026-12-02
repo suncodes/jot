@@ -6,7 +6,7 @@ import type { Core } from '../core'
 import { packageSegments, packageText, skillText, validatePackageEntries, type PackageEntry } from '../vault/package-files'
 import { capabilityCatalog, changeAgent, validateAgentBindings } from '../agent/catalog'
 import { changeSkill, SkillImporter } from '../agent/skill-management'
-import { PluginImporter, setPluginEnabled } from '../agent/plugin-management'
+import { PluginImporter, setPluginEnabled, uninstallPlugin } from '../agent/plugin-management'
 import { parsePlugin, pluginFiles, previewPlugin } from '../agent/plugins'
 import { parseSkill, skillMarkdown } from '../agent/skills'
 import type { Platform } from '../ipc/handlers'
@@ -143,14 +143,7 @@ export class CapabilityManager {
           await setPluginEnabled(this.vault, this.core.index, plugin.id, false)
         }
       } else {
-        const plugin = catalog.plugins.find(plugin => plugin.id === change.id)
-        if (!plugin || plugin.source !== 'vault') throw new JotError('WRITE_DENIED', '只能卸载库内插件；预装插件可停用')
-        await this.vault.pluginFiles.remove(plugin.id)
-        const config = await this.vault.getAssistantConfiguration()
-        config.enabledVaultPluginIds = config.enabledVaultPluginIds.filter(id => id !== plugin.id)
-        config.disabledSkillIds = config.disabledSkillIds.filter(id => !id.startsWith(plugin.id + ':'))
-        config.disabledAgentIds = config.disabledAgentIds.filter(id => !id.startsWith(plugin.id + ':'))
-        await this.vault.saveAssistantConfiguration(config)
+        await uninstallPlugin(this.vault, catalog.plugins.find(plugin => plugin.id === change.id))
       }
       return this.catalog()
     })

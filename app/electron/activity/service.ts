@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
-import { ACTIVITY_DIRECTORY, DEFAULT_ACTIVITY_SETTINGS, isActivityDocument, type ActivitySettings, type ActivityStatus, type ActivityTraceStatus } from '@shared/activity'
+import { DEFAULT_ACTIVITY_SETTINGS, type ActivitySettings, type ActivityStatus, type ActivityTraceStatus } from '@shared/activity'
 import { JotError } from '@shared/result'
 import type { AiExecution } from '@shared/types'
 import type { AiExecutor } from '../agent/executor'
@@ -10,18 +10,18 @@ import type { IndexService } from '../index/index'
 import { readJson, writeFileAtomic, writeJson } from '../util/fs'
 import { localDay, localIso } from '../util/time'
 import type { VaultService } from '../vault/vault'
-import { activityMaterial, activityPath, readActivity, writeActivitySummary, writeFacts } from './documents'
+import { activityDocuments, activityMaterial, activityPath, canWriteActivitySummary, isActivityAppend, prioritizeActivityMaterial, readActivity, writeActivitySummary, writeFacts } from './documents'
 import { activityGit, collectRepository, discoverRepository, gitWorktreeKey } from './git'
 import { collectSessions } from './sessions'
 import { discoverSources, listDistributions, type ActivityDiscoveryOptions } from './sources'
-import { activityError, activityId } from './system'
+import { activityError, activityId, environmentPath } from './system'
 import { ActivityTrace } from './trace'
 import type { ActivityEvent, ActivityRepository, ActivitySource, ActivityState } from './types'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 const SECOND = 1000
 const summarySchema = z.object({ summary: z.string().trim().min(1).max(6000), tags: z.array(z.string().trim().min(1).max(40)).max(12) })
-const summaryContract = '返回 JSON 对象 {"summary":"活动概述 Markdown","tags":["主题"]}。只引用可核实的事实，保留不确定性。用户任务只代表请求，提交说明只代表记录的意图。标明缺少补丁的情况。'
+const summaryContract = '返回 JSON 对象 {"summary":"活动概述 Markdown","tags":["主题"]}。按项目和事项优先写实际成果、规模、验证、产物和遗留问题，保存来源。区分用户请求、会话结论、工具证据与提交说明。证据不足或矛盾时标为待核对。'
 const blankState = (): ActivityState => ({ settings: structuredClone(DEFAULT_ACTIVITY_SETTINGS), sources: [], repositories: [], cursors: {}, traceFiles: {} })
 
 interface ActivityDependencies {
@@ -210,7 +210,11 @@ export class ActivityService {
   }
 
   async tick(): Promise<void> {
-    if (this.closing || this.configuring || this.active || !this.state.settings.enabled || this.deps.now().getTime() < this.dueAt()) return
+    if (this.active) {
+      await this.active.promise.catch(() => {})
+      return
+    }
+    if (this.closing || this.configuring || !this.state.settings.enabled || this.deps.now().getTime() < this.dueAt()) return
     await this.run().catch(() => {})
   }
 
@@ -282,9 +286,10 @@ export class ActivityService {
       try {
         // 对已经登记的来源重读根目录，启动后首次生成会话也能自然纳入。
         const since = source.lastCollectedAt ? Math.min(firstSince, Date.parse(source.lastCollectedAt) - SECOND) : firstSince
-        const result = await collectSessions(source, next.cursors, since, signal)
+        const result = await collectSessions(source, next.cursors, since, signal, firstSince)
         for (const event of result.events) {
           const repo = settings.git && event.cwd ? await resolve(event.cwd, source.distribution) : undefined
+          if (event.cwd) event.cwd = environmentPath(event.cwd, source.distribution)
           add(event, repo, !!source.lastCollectedAt)
         }
         Object.assign(next.cursors, result.next)
@@ -306,7 +311,6 @@ export class ActivityService {
         repo.error = undefined
       } catch (error) { repo.snapshots = snapshots; repo.error = activityError(error) }
     }
-    const summaries: string[] = []
     for (const [target, batch] of batches) {
       signal.throwIfAborted()
       for (const event of batch.events) {
@@ -318,12 +322,11 @@ export class ActivityService {
         signal.throwIfAborted()
         return writeFacts(this.deps.vault, target, batch.date, batch.events, batch.repo)
       })
-      if (written && batch.autoSummary && settings.summary) summaries.push(target)
+      if (written && batch.autoSummary && settings.summary) this.queueSummary(target)
     }
     signal.throwIfAborted()
     next.lastRunAt = now.getTime()
     next.error = errors.join('；') || undefined
-    for (const target of summaries) this.queueSummary(target)
     await this.save(file, next)
     if (settings.git && this.traceStatus.active) {
       await this.trace.clean(this.traceStatus, { ...consumedTraceFiles, ...next.traceFiles }, now.getTime()).catch(() => {})
@@ -331,17 +334,14 @@ export class ActivityService {
   }
 
   private queueSummary(target: string, force = false): string {
-    const key = 'activity-summary:' + target
-    const last = this.deps.jobs.latestByKey(key)
-    if (last?.state === 'running' || last?.state === 'queued' || last?.state === 'waiting-model') return last.jobId
-    return this.deps.jobs.enqueue('activity-summary', { path: target, force }, { dedupeKey: key, target })
+    return this.deps.jobs.enqueue('activity-summary', { path: target, force },
+      { dedupeKey: 'activity-summary:' + target, target, afterRunning: true })
   }
 
   summarizeDate(date: string): { count: number } {
     this.assertOpen()
     if (!this.state.settings.enabled || !this.state.settings.summary) throw new JotError('INVALID_INPUT', '请先开启 AI 活动摘要')
-    const docs = this.deps.index.allDocs().filter(doc => isActivityDocument(doc.properties) && doc.properties?.activity_date === date
-      && doc.path.startsWith(ACTIVITY_DIRECTORY + '/'))
+    const docs = activityDocuments(this.deps.index, date)
     for (const doc of docs) this.queueSummary(doc.path, true)
     return { count: docs.length }
   }
@@ -352,13 +352,19 @@ export class ActivityService {
     if (!settings.enabled || !settings.summary) return '活动摘要已停用'
     const document = await readActivity(this.deps.vault, target)
     if (!document) return '活动记录已不存在'
+    const edited = '活动材料或摘要已被修改，已保留现有内容'
+    if (!canWriteActivitySummary(document)) return edited
     const material = activityMaterial(document, force)
     if (!material.text) return '没有新的活动材料'
-    let input = material.text
+    let input = prioritizeActivityMaterial(material.text)
+    if (!input) {
+      if (material.previous) return '本轮只新增模型用量'
+      input = material.text
+    }
     const repo = this.state.repositories.find(item => item.id === document.properties?.activity_repository)
     if (settings.includeDiff && repo && !repo.ignored) {
       const commits = /^- \d{2}:\d{2}:\d{2} · (?:本机提交|仓库提交) · .*? · SHA ([0-9a-f]{40,64}) · 分支 /gm
-      const shas = [...new Set([...material.text.matchAll(commits)].map(match => match[1]!))]
+      const shas = [...new Set([...input.matchAll(commits)].map(match => match[1]!))]
       let remaining = 48_000
       for (const sha of shas) {
         signal.throwIfAborted()
@@ -373,19 +379,28 @@ export class ActivityService {
         remaining -= diff.length
       }
     }
-    if (material.previous) input += '\n\n已保存的摘要，归纳新增活动时保留已有事实\n' + material.previous
+    if (material.previous) input = '上一版活动摘要\n' + material.previous + '\n\n新增活动证据\n' + input
     const task = await this.deps.executor.prepare('activity-summary', signal, onExecution, settings.modelId ?? undefined)
     const result = await task.mapReduce(input, summarySchema, summaryContract,
-      segment => '根据下列活动材料生成摘要。\n\n' + segment, values => '归纳并去重这些摘录。\n' + JSON.stringify(values))
+      segment => '根据下列材料提取成果及其证据，按项目和事项排列。\n\n' + segment,
+      values => '合并同项目同事项，使用有证据的较新状态，保留较早的成果、量化范围、来源和遗留问题。\n' + JSON.stringify(values))
     signal.throwIfAborted()
-    await this.deps.mutate(async () => {
+    const written = await this.deps.mutate(async () => {
       signal.throwIfAborted()
       if (!this.state.settings.enabled || !this.state.settings.summary) throw new JotError('CANCELLED', '活动摘要已停用')
+      const current = await readActivity(this.deps.vault, target)
+      if (!current) throw new JotError('NOT_FOUND', '活动记录已不存在')
+      if (current.hash !== document.hash && !isActivityAppend(document, current)) {
+        return false
+      }
+      if (!canWriteActivitySummary(current)) return false
+      signal.throwIfAborted()
       const coverage = result.coverage
       const note = coverage.processed < coverage.total ? '\n\n已处理 ' + coverage.processed + ' / ' + coverage.total + ' 字符。' : ''
-      await writeActivitySummary(this.deps.vault, document, result.value.summary + note, result.value.tags,
+      await writeActivitySummary(this.deps.vault, current, result.value.summary + note, result.value.tags,
         [task.execution.modelUse?.channelName, task.execution.model].filter(Boolean).join(' / '), coverage.processed === coverage.total ? material.through : undefined)
+      return true
     })
-    return '活动摘要已保存'
+    return written ? '活动摘要已保存' : edited
   }
 }

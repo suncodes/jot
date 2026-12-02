@@ -15,7 +15,7 @@ import { inspectAppExtension } from './packages'
 import { appExtensionProfileInput, profileShortcutInput } from './schema'
 import { validateNoteTemplate } from './templates'
 import { compareVersions } from './versions'
-import { AppExtensionAiPlugins } from './ai-plugin'
+import { AppExtensionAiPlugins, companionPluginId } from './ai-plugin'
 
 interface VaultScope { root: string; generation: number }
 interface PendingImport {
@@ -98,6 +98,18 @@ export class AppExtensionManager {
     }
   }
 
+  private aiSource(installed: InspectedPackage, bundled?: InspectedPackage): InspectedPackage {
+    if (!bundled || bundled.issues.length) return installed
+    const installedId = companionPluginId(installed.manifest, installed.entries)
+    return installedId && installedId === companionPluginId(bundled.manifest, bundled.entries) ? bundled : installed
+  }
+
+  private async readAiSource(id: string): Promise<InspectedPackage> {
+    const installed = await this.inspect(id)
+    if (!installed.manifest.aiPlugin || !(await this.bundledFiles.directories()).includes(id)) return installed
+    return this.aiSource(installed, await this.inspect(id, this.bundledFiles))
+  }
+
   async workReportProfiles(): Promise<WorkReportProfiles> {
     const scope = this.scope()
     const config = await this.core.extensionState.getConfiguration()
@@ -161,6 +173,16 @@ export class AppExtensionManager {
     const catalog: AppExtensionCatalog = { installed: [], candidates: [], issues: [] }
     let capabilities: Promise<CapabilityCatalog> | undefined
     const loadCapabilities = () => capabilities ??= this.core.capabilities.catalog()
+    const bundled = new Map<string, InspectedPackage>()
+    try {
+      for (const id of await this.bundledFiles.directories()) {
+        try {
+          const inspected = await this.inspect(id, this.bundledFiles)
+          bundled.set(id, inspected)
+          catalog.candidates.push({ id, manifest: inspected.manifest, issues: inspected.issues, aiPlugin: await this.aiPlugins.describe(inspected.manifest, inspected.entries, loadCapabilities) })
+        } catch (error) { catalog.candidates.push({ id, manifest: null, issues: [message(error)], aiPlugin: null }) }
+      }
+    } catch (error) { catalog.issues.push('候选目录：' + message(error)) }
     let config: AppExtensionConfiguration | null = null
     try { config = await this.core.extensionState.getConfiguration() }
     catch (error) { catalog.issues.push(message(error)) }
@@ -179,19 +201,12 @@ export class AppExtensionManager {
         entry.manifest = inspected.manifest
         entry.issues = inspected.issues
         entries = inspected.entries
-        entry.aiPlugin = await this.aiPlugins.describe(inspected.manifest, entries, loadCapabilities)
+        const source = this.aiSource(inspected, bundled.get(id))
+        entry.aiPlugin = await this.aiPlugins.describe(source.manifest, source.entries, loadCapabilities)
       } catch (error) { entry.issues.push(message(error)) }
       for (const profile of saved?.profiles ?? []) entry.profiles.push({ ...profile, availability: await this.profileAvailability(entry, profile, entries) })
       catalog.installed.push(entry)
     }
-    try {
-      for (const id of await this.bundledFiles.directories()) {
-        try {
-          const inspected = await this.inspect(id, this.bundledFiles)
-          catalog.candidates.push({ id, manifest: inspected.manifest, issues: inspected.issues, aiPlugin: await this.aiPlugins.describe(inspected.manifest, inspected.entries, loadCapabilities) })
-        } catch (error) { catalog.candidates.push({ id, manifest: null, issues: [message(error)], aiPlugin: null }) }
-      }
-    } catch (error) { catalog.issues.push('候选目录：' + message(error)) }
     const next = new Set<string>()
     for (const entry of catalog.installed) {
       if (!entry.enabled || !entry.manifest) continue
@@ -266,13 +281,13 @@ export class AppExtensionManager {
 
   cancelImport(token: string): void { if (this.pending?.preview.token === token) this.pending = undefined }
 
-  previewAiPlugin(id: string): Promise<PluginImportPreview> {
+  previewAiPlugin(id: string, action: 'install' | 'update' = 'install'): Promise<PluginImportPreview> {
     const scope = this.scope()
     return this.mutate(scope, async () => {
       this.pendingAi = undefined
       this.aiPlugins.clear()
-      const pkg = await this.inspect(id)
-      const preview = await this.aiPlugins.prepare(pkg.manifest, pkg.entries)
+      const pkg = await this.readAiSource(id)
+      const preview = await this.aiPlugins.prepare(pkg.manifest, pkg.entries, action)
       this.pendingAi = { scope, token: preview.token }
       return preview
     })
@@ -295,6 +310,17 @@ export class AppExtensionManager {
   cancelAiPlugin(token: string): void {
     this.aiPlugins.cancel(token)
     if (this.pendingAi?.token === token) this.pendingAi = undefined
+  }
+
+  uninstallAiPlugin(id: string, pluginId: string): Promise<AppExtensionCatalog> {
+    return this.mutate(this.scope(), async () => {
+      const pkg = await this.readAiSource(id)
+      await this.aiPlugins.uninstall(pkg.manifest, pkg.entries, pluginId)
+      this.aiChanged()
+      const catalog = await this.reload()
+      this.changed()
+      return catalog
+    })
   }
 
   readTemplate(id: string, template: NoteTemplate): Promise<string> {

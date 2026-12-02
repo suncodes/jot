@@ -6,6 +6,8 @@ import { fields, sessionItems, sessionTime, string } from './session-events'
 import { activityId, activityText } from './system'
 import type { ActivityEvent, ActivitySource, SessionContext, SessionCursor } from './types'
 
+const EVIDENCE_VERSION = 1
+
 function sessionFile(source: ActivitySource, name: string): boolean {
   if (source.cli === 'Gemini CLI') return /^session-.+\.json$/i.test(name)
   if (source.cli === 'Grok') return name === 'session_search.sqlite' || /\.sqlite$/i.test(name)
@@ -40,7 +42,7 @@ async function geminiEntries(file: string): Promise<{ context: SessionContext; e
 }
 
 export async function collectSessions(source: ActivitySource, cursors: Record<string, SessionCursor>, since: number,
-  signal: AbortSignal): Promise<{ events: ActivityEvent[]; next: Record<string, SessionCursor> }> {
+  signal: AbortSignal, evidenceSince = since): Promise<{ events: ActivityEvent[]; next: Record<string, SessionCursor> }> {
   const next: Record<string, SessionCursor> = {}
   const events: ActivityEvent[] = []
   const files = (await Promise.all(source.roots.map(root => activityFiles(root, name => sessionFile(source, name), source.cli === 'Gemini CLI' ? 2 : 5)))).flat()
@@ -54,7 +56,8 @@ export async function collectSessions(source: ActivitySource, cursors: Record<st
     const key = activityId(source.id, file)
     const previous = cursors[key]
     if (!previous && stat.mtimeMs < since) continue
-    if (previous && previous.size === stat.size && previous.mtime === stat.mtimeMs && previous.birthtime === stat.birthtimeMs
+    const backfill = previous && previous.evidenceVersion !== EVIDENCE_VERSION && stat.mtimeMs >= evidenceSince
+    if (previous && !backfill && previous.size === stat.size && previous.mtime === stat.mtimeMs && previous.birthtime === stat.birthtimeMs
       && source.cli !== 'Grok') {
       next[key] = previous
       continue
@@ -65,18 +68,24 @@ export async function collectSessions(source: ActivitySource, cursors: Record<st
     }
     const continued = previous && previous.birthtime === stat.birthtimeMs && previous.size <= stat.size && previous.mtime <= stat.mtimeMs
       && !(previous.size === stat.size && previous.mtime !== stat.mtimeMs)
-    let context: SessionContext = continued ? structuredClone(previous.context) : {}
-    let offset = continued ? previous.offset : 0
+    let context: SessionContext = continued && !backfill ? structuredClone(previous.context) : {}
+    let offset = continued && !backfill ? previous.offset : 0
     const read = (entry: Record<string, unknown>, position: number): void => {
       const items = sessionItems(source.cli, entry, context)
       const at = sessionTime(entry.timestamp ?? fields(entry.message).timestamp ?? fields(entry.payload).timestamp)
       if (!at || Date.parse(at) < since || !items.length) return
       const session = context.id ?? path.basename(file)
       const marker = string(entry.uuid ?? entry.id) ?? String(entry.ordinal ?? position)
-      for (const [index, item] of items.entries()) events.push({
-        ...item, key: activityId(source.id, session, marker, String(index)), at, cwd: context.cwd,
-        session, sessionKey: activityId(source.id, session), source: path.basename(file), cli: source.cli, model: context.model,
-      })
+      for (const [index, item] of items.entries()) {
+        // 旧游标重读会话时保留已登记的事实，只补入成果证据。
+        const replayed = backfill && continued && (source.cli === 'Gemini CLI' || position < previous.offset)
+        if (replayed && (item.evidence ? Date.parse(at) < evidenceSince : source.cli !== 'Gemini CLI')) continue
+        const identity = item.evidence ? [item.evidence, item.description] : [String(index)]
+        events.push({
+          ...item, key: activityId(source.id, session, marker, ...identity), at, cwd: context.cwd,
+          session, sessionKey: activityId(source.id, session), source: path.basename(file), cli: source.cli, model: context.model,
+        })
+      }
     }
     if (source.cli === 'Gemini CLI') {
       if (stat.size > 24 * 1024 * 1024) throw new Error('Gemini 会话文件超过 24 MB 采集上限')
@@ -94,7 +103,7 @@ export async function collectSessions(source: ActivitySource, cursors: Record<st
         if (entry) read(entry, position)
       }, signal)
     }
-    next[key] = { offset, size: stat.size, mtime: stat.mtimeMs, birthtime: stat.birthtimeMs, context }
+    next[key] = { offset, size: stat.size, mtime: stat.mtimeMs, birthtime: stat.birthtimeMs, context, evidenceVersion: EVIDENCE_VERSION }
   }
   return { events, next }
 }

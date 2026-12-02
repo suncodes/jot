@@ -37,9 +37,10 @@ export interface IpcContract {
   'extensions:previewImport': { args: AppExtensionImportRequest; result: AppExtensionImportPreview | null }
   'extensions:confirmImport': { args: { token: string; installAiPlugin?: boolean }; result: AppExtensionCatalog }
   'extensions:cancelImport': { args: { token: string }; result: void }
-  'extensions:previewAiPlugin': { args: { id: string }; result: PluginImportPreview }
+  'extensions:previewAiPlugin': { args: { id: string; action?: 'install' | 'update' }; result: PluginImportPreview }
   'extensions:confirmAiPlugin': { args: { token: string }; result: AppExtensionCatalog }
   'extensions:cancelAiPlugin': { args: { token: string }; result: void }
+  'extensions:uninstallAiPlugin': { args: { id: string; pluginId: string; confirmed: true }; result: AppExtensionCatalog }
   'extensions:setEnabled': { args: { id: string; enabled: boolean }; result: AppExtensionCatalog }
   'extensions:saveProfile': { args: { id: string; profile: AppExtensionProfileInput; shortcut?: ProfileShortcutInput }; result: AppExtensionProfile }
   'extensions:removeProfile': { args: { id: string; profileId: string }; result: AppExtensionCatalog }
@@ -209,7 +210,7 @@ export const CHANNELS: readonly Channel[] = [
   'activity:status', 'activity:refresh', 'activity:set', 'activity:setRepository', 'activity:run', 'activity:summarize', 'activity:pickTraceDirectory',
   'library:pins', 'library:setPinned', 'library:reorderPin',
   'commands:list', 'commands:execute', 'extensions:configuration', 'extensions:catalog', 'extensions:previewImport', 'extensions:confirmImport', 'extensions:cancelImport', 'extensions:setEnabled', 'extensions:saveProfile', 'extensions:removeProfile', 'extensions:uninstall', 'extensions:readTemplate', 'extensions:copyTemplate', 'extensions:previewDateNote', 'extensions:previewWorkReport', 'shortcuts:get', 'shortcuts:set',
-  'extensions:previewAiPlugin', 'extensions:confirmAiPlugin', 'extensions:cancelAiPlugin',
+  'extensions:previewAiPlugin', 'extensions:confirmAiPlugin', 'extensions:cancelAiPlugin', 'extensions:uninstallAiPlugin',
   'maintenance:usage', 'maintenance:clearTemporary', 'maintenance:optimizeDatabases',
   'app:info', 'app:status',
   'vault:refreshIndex', 'doc:properties', 'doc:patchProperties', 'doc:editText', 'content:move', 'links:list',

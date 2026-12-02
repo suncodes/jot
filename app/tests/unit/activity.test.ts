@@ -6,16 +6,19 @@ import Database from 'better-sqlite3'
 import { ACTIVITY_DIRECTORY } from '@shared/activity'
 import { Core } from '../../electron/core'
 import { collectSessions } from '../../electron/activity/sessions'
+import { activityReportMaterial } from '../../electron/activity/documents'
 import { activityId } from '../../electron/activity/system'
 import type { ActivitySource } from '../../electron/activity/types'
 import { localDay } from '../../electron/util/time'
 import { makeTmpDir } from '../helpers/tmp'
 import { startFakeLlm, type FakeLlm } from '../helpers/fake-llm'
+import { deferred } from '../helpers/test-app'
 
 const scratch: ReturnType<typeof makeTmpDir>[] = []
 const apps: Core[] = []
 const models: FakeLlm[] = []
 const now = new Date()
+now.setHours(12, 0, 0, 0)
 const textAt = (offset = 0) => new Date(now.getTime() + offset).toISOString()
 const jsonl = (entries: unknown[]) => entries.map(entry => JSON.stringify(entry)).join('\n') + '\n'
 
@@ -213,19 +216,155 @@ describe('活动记录', () => {
     expect(fake.requests).toHaveLength(collected)
   }, 30_000)
 
+  test('两轮采集把进行中的微调更新为可核对的成果，摘要在途时仍能跟进', async () => {
+    const base = fixture('incremental-evidence')
+    const cwd = path.join(base, 'AutoCut')
+    const log = path.join(base, 'cli-home', '.codex', 'sessions', 'rollout-training.jsonl')
+    const response = (offset: number, payload: object) => ({ type: 'response_item', timestamp: textAt(offset), payload })
+    const toolCall = (offset: number, id: string) => response(offset, { type: 'custom_tool_call', call_id: id, name: 'functions.exec', input: '仅用于虚构测试' })
+    const toolResult = (offset: number, id: string, output: string, running = false) => response(offset, { type: 'custom_tool_call_output',
+      call_id: id, output: [{ type: 'input_text', text: 'Script completed' }, { type: 'input_text', text: JSON.stringify({
+        chunk_id: 'fixture', ...(running ? { session_id: 42 } : { exit_code: 0 }), output,
+      }) }] })
+    write(log, jsonl([
+      { type: 'session_meta', timestamp: textAt(-60_000), payload: { id: 'autocut', cwd } },
+      toolCall(-59_000, 'start'), toolResult(-58_000, 'start', 'train: 2094 pages, 11482 boxes\nAPI_KEY=fixture-secret tests 9999', true),
+    ]))
+    const started = deferred(), resume = deferred()
+    const outcome = '首轮微调完成：2,094 页、11,482 个题框、3,000 步，约 28 分钟，已导出权重。136 页独立测试集 AP75 从 61.79 到 91.60。历史试卷仍有漏切和合题。'
+    const finalMessage = '完成首轮微调并导出权重。独立测试集 AP75 从 61.79 提升至 91.60，历史试卷仍有漏切和合题。'
+    const fake = await startFakeLlm(async request => {
+      const input = JSON.stringify(request.messages)
+      if (input.includes('任务技能：jot-core:daily-review')) {
+        return JSON.stringify({ oneLine: '你完成了首轮微调', done: [outcome], followUps: ['复核历史试卷的漏切和合题'] })
+      }
+      if (!input.includes('candidate test')) {
+        started.release()
+        await resume.promise
+        return JSON.stringify({ summary: 'AutoCut 首轮微调进行中，训练集 2,094 页、11,482 个题框。', tags: ['AutoCut'] })
+      }
+      return JSON.stringify({ summary: outcome, tags: ['AutoCut'] })
+    })
+    models.push(fake)
+    const app = await openApp(base, fake)
+    const { sources } = await app.activity.refresh()
+    await app.activity.set({ enabled: true, git: false, sourceIds: [sources[0]!.id], summary: true })
+    await app.activity.run()
+    await app.idle()
+    const date = localDay(now), target = app.index.allDocs()[0]!.path
+    expect(app.activity.summarizeDate(date)).toEqual({ count: 1 })
+    try {
+      await started.promise
+      fs.appendFileSync(log, jsonl([
+        toolCall(-4_000, 'evaluation'), toolResult(-3_000, 'evaluation', 'Total training time: 0:27:53 (0:01:02 on hooks)\n' + JSON.stringify({
+          training: { steps: 3000, artifact: 'output/model_final.pth' },
+          baseline_test: { pages: 136, AP75: 61.79 }, candidate_test: { pages: 136, AP75: 91.60 },
+        })),
+        response(-2_000, { type: 'message', role: 'assistant', phase: 'commentary', content: '前台过程消息不进入报告材料' }),
+        response(-1_000, { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: finalMessage }] }),
+        { type: 'event_msg', timestamp: textAt(), payload: { type: 'task_complete', last_agent_message: finalMessage } },
+      ]))
+      await app.activity.run()
+      await app.activity.run()
+    } finally { resume.release() }
+    await app.quiesce()
+    const record = await app.vault.read({ path: target })
+    expect(record.body).toContain('工作目录')
+    expect(record.body).toContain('AutoCut')
+    expect(record.body.match(/会话结论 · 完成首轮微调/g)).toHaveLength(1)
+    expect(record.body).not.toContain('fixture-secret')
+    expect(record.body).not.toContain('前台过程消息')
+    expect(record.body).toContain('output/model')
+    expect(activityReportMaterial(record)).toContain(outcome)
+    expect(fake.requests).toHaveLength(2)
+    expect(JSON.stringify(fake.requests[0]?.messages)).toContain('train: 2094 pages, 11482 boxes')
+    const followUp = JSON.stringify(fake.requests[1]?.messages)
+    for (const item of ['首轮微调进行中', 'steps 3000', 'Total training time: 0:27:53', 'pages 136', 'AP75 61.79', 'AP75 91.6', '漏切和合题']) {
+      expect(followUp).toContain(item)
+    }
+    expect(await app.daily.view(date)).toMatchObject({ entries: [], hasActivity: true })
+    const { jobId } = await app.daily.request(date)
+    await app.quiesce()
+    expect(app.jobs.info(jobId).state).toBe('done')
+    const daily = (await app.daily.view(date)).daily
+    expect(daily?.body).toContain(outcome)
+    expect(daily?.body).toContain(encodeURIComponent('活动记录'))
+    expect(JSON.stringify(fake.requests.at(-1)?.messages)).toContain(outcome)
+  }, 30_000)
+
+  test('摘要保护人工修改，只新增模型用量时保留已有成果', async () => {
+    const base = fixture('summary-edit')
+    const log = path.join(base, 'cli-home', '.codex', 'sessions', 'rollout-edit.jsonl')
+    write(log, jsonl([{ type: 'event_msg', timestamp: textAt(), payload: { type: 'task_complete', last_agent_message: '完成内部检查' } }]))
+    const fake = await startFakeLlm(() => JSON.stringify({ summary: '完成内部检查，范围待核对。', tags: [] }))
+    models.push(fake)
+    const app = await openApp(base, fake)
+    const { sources } = await app.activity.refresh()
+    await app.activity.set({ enabled: true, git: false, sourceIds: [sources[0]!.id], summary: true })
+    await app.activity.run()
+    await app.idle()
+    app.activity.summarizeDate(localDay(now))
+    await app.quiesce()
+    const target = app.index.allDocs()[0]!.path
+    const original = await app.vault.read({ path: target })
+    const count = fake.requests.length
+    fs.appendFileSync(log, jsonl([{ type: 'token_usage_record', timestamp: textAt(), payload: { usage: { total_tokens: 32 } } }]))
+    await app.activity.run()
+    await app.quiesce()
+    expect(fake.requests).toHaveLength(count)
+    const current = await app.vault.read({ path: target })
+    expect(current.properties?.activity_summary_body).toBe(original.properties?.activity_summary_body)
+    const human = current.body.replace('完成内部检查，范围待核对。', '用户复核了检查范围。')
+    await app.vault.saveBody({ path: target }, human, current.hash)
+    app.activity.summarizeDate(localDay(now))
+    await app.quiesce()
+    expect(fake.requests).toHaveLength(count)
+    expect((await app.vault.read({ path: target })).body).toBe(human)
+  }, 30_000)
+
+  test('旧游标对未变化的日志补采成果，新游标继续读取末尾的半条记录', async () => {
+    const base = fixture('legacy-cursor')
+    const source: ActivitySource = { cli: 'Codex', id: activityId('old-codex'), directory: base,
+      environment: 'Windows', roots: [base], readable: true, installed: true }
+    const file = path.join(base, 'rollout-legacy.jsonl')
+    const existing = codexEvents(base)
+    const final = JSON.stringify({ type: 'event_msg', timestamp: textAt(), payload: { type: 'task_complete', last_agent_message: '完成旧会话的验收' } })
+    write(file, jsonl(existing) + final + '\n')
+    const since = now.getTime() - 7 * 86400_000, signal = new AbortController().signal
+    const initial = await collectSessions(source, {}, since, signal)
+    const cursor = Object.values(initial.next)[0]!
+    delete cursor.evidenceVersion
+    const replay = await collectSessions(source, initial.next, since, signal)
+    expect(replay.events.map(event => event.description)).toEqual(['会话结论 · 完成旧会话的验收'])
+    fs.appendFileSync(file, '{"type":"event_msg","timestamp":' + JSON.stringify(textAt()) + ',')
+    const partial = await collectSessions(source, replay.next, since, signal)
+    expect(partial.events).toEqual([])
+    fs.appendFileSync(file, '"payload":{"type":"user_message","message":"安排后续"}}\n')
+    const next = await collectSessions(source, partial.next, since, signal)
+    expect(next.events.map(event => event.description)).toEqual(['用户任务 · 安排后续'])
+    expect((await collectSessions(source, next.next, since, signal)).events).toEqual([])
+  })
+
   test('Claude、Gemini、Pi 和 Grok 读取各自的本地记录格式', async () => {
     const base = fixture('formats')
     const common = { installed: true, readable: true, environment: 'Windows' }
     const fixtures: { cli: ActivitySource['cli']; file: string; text?: string; expected: string }[] = [
       { cli: 'Claude Code', file: 'conversation.jsonl', expected: 'Claude 任务', text: jsonl([
         { type: 'user', timestamp: textAt(), sessionId: 'claude', cwd: base, message: { role: 'user', content: 'Claude 任务' } },
+        { type: 'assistant', timestamp: textAt(1000), sessionId: 'claude', cwd: base, message: { role: 'assistant', stop_reason: 'end_turn', content: [
+          { type: 'thinking', thinking: '模型内部思考' }, { type: 'text', text: '完成验证' },
+        ] } },
       ]) },
       { cli: 'Gemini CLI', file: 'session-1.json', expected: 'Gemini 任务', text: JSON.stringify({
-        sessionId: 'gemini', cwd: base, messages: [{ type: 'user', timestamp: textAt(), content: 'Gemini 任务' }],
+        sessionId: 'gemini', cwd: base, messages: [
+          { type: 'user', timestamp: textAt(), content: 'Gemini 任务' },
+          { type: 'gemini', timestamp: textAt(1000), content: [{ text: '完成验证' }] },
+        ],
       }) },
       { cli: 'Pi', file: 'pi.jsonl', expected: 'Pi 任务', text: jsonl([
         { type: 'session', id: 'pi', cwd: base, timestamp: textAt() },
         { type: 'message', timestamp: textAt(), message: { role: 'user', content: [{ type: 'text', text: 'Pi 任务' }] } },
+        { type: 'message', timestamp: textAt(1000), message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '完成验证' }] } },
       ]) },
       { cli: 'Grok', file: 'session_search.sqlite', expected: 'Grok 任务' },
     ]
@@ -241,9 +380,10 @@ describe('活动记录', () => {
         db.close()
       }
       const { events } = await collectSessions({ ...common, id: activityId(entry.cli), cli: entry.cli, directory: dir, roots: [dir] }, {}, now.getTime() - 86_400_000, new AbortController().signal)
-      expect(events).toHaveLength(1)
+      expect(events).toHaveLength(entry.cli === 'Grok' ? 1 : 2)
       expect(events[0]).toMatchObject({ cli: entry.cli, cwd: base })
       expect(events[0]!.description).toContain(entry.expected)
+      if (entry.cli !== 'Grok') expect(events[1]?.description).toBe('会话结论 · 完成验证')
     }
   })
 })

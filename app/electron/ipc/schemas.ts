@@ -1,5 +1,4 @@
-import { modelCatalogInput, modelDiscoveryInput, modelId } from '../settings/model-schema'
-import { REASONING_EFFORTS } from '@shared/reasoning'
+import { modelCatalogInput, modelDiscoveryInput, modelId, reasoningEffort } from '../settings/model-schema'
 import { MODEL_PROTOCOLS } from '@shared/model-protocol'
 import { z, type ZodType } from 'zod'
 import { MODEL_BUDGET_BOUNDS } from '@shared/model-budget'
@@ -10,7 +9,6 @@ import type { Channel } from '@shared/ipc'
 import { capabilityOwner, pluginChange, resourcePatch, taskBindings, agentChange, skillChange, skillName, skillId } from '../agent/capability-schema'
 
 const none = z.undefined().or(z.null()).transform(() => undefined)
-const reasoningEffort = z.enum(REASONING_EFFORTS)
 const compactionThreshold = z.union([z.literal(0.6), z.literal(0.7), z.literal(0.8)])
 const ref = z.object({ path: z.string().min(1).max(1000) }).strict()
 const docType = z.enum(['idea', 'log', 'note', 'file', 'source-summary', 'daily'])
@@ -71,9 +69,10 @@ export const argSchemas: Record<Channel, ZodType> = {
   'extensions:previewImport': appExtensionImportRequest,
   'extensions:confirmImport': z.object({ token: z.string().uuid(), installAiPlugin: z.boolean().optional() }).strict(),
   'extensions:cancelImport': z.object({ token: z.string().uuid() }).strict(),
-  'extensions:previewAiPlugin': z.object({ id: appExtensionId }).strict(),
+  'extensions:previewAiPlugin': z.object({ id: appExtensionId, action: z.enum(['install', 'update']).optional() }).strict(),
   'extensions:confirmAiPlugin': z.object({ token: z.string().uuid() }).strict(),
   'extensions:cancelAiPlugin': z.object({ token: z.string().uuid() }).strict(),
+  'extensions:uninstallAiPlugin': z.object({ id: appExtensionId, pluginId: skillName, confirmed: z.literal(true) }).strict(),
   'extensions:setEnabled': z.object({ id: appExtensionId, enabled: z.boolean() }).strict(),
   'extensions:saveProfile': z.object({ id: appExtensionId, profile: appExtensionProfileInput, shortcut: profileShortcutInput.optional() }).strict(),
   'extensions:removeProfile': z.object({ id: appExtensionId, profileId: z.string().min(1).max(80).regex(EXTENSION_IDENTIFIER) }).strict(),

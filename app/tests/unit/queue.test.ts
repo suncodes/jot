@@ -97,8 +97,10 @@ describe('任务队列', () => {
       if (!available) throw new JotError('LLM_UNAVAILABLE', '连不上')
     })
     const id = queue.enqueue('classify', {})
+    clock += 1000
+    const waitingAt = new Date(clock).toISOString()
     await queue.drain()
-    expect(job(id)).toMatchObject({ state: 'waiting-model', attempts: 0 })
+    expect(job(id)).toMatchObject({ state: 'waiting-model', attempts: 0, stateChangedAt: waitingAt, nextRunAt: new Date(clock + 30_000).toISOString() })
     expect(queue.summary()).toMatchObject({ waitingModel: 1, failed: 0 })
     clock += 30_000
     await queue.drain()
@@ -139,14 +141,16 @@ describe('任务队列', () => {
     let ran = false
     queue.register('classify', async () => void (ran = true))
     const id = queue.enqueue('classify', {})
+    clock += 1000
     queue.cancel(id)
     await queue.drain()
     expect(ran).toBe(false)
+    expect(job(id)).toMatchObject({ state: 'cancelled', stateChangedAt: new Date(clock).toISOString() })
     expect(() => queue.retry('nope')).toThrowError(expect.objectContaining({ code: 'NOT_FOUND' }))
   })
 
   it('任务保存在磁盘上：重启后继续，上次跑到一半的重新排队', async () => {
-    queue.enqueue('classify', { n: 1 }, { target: 'inbox/a.md' })
+    const id = queue.enqueue('classify', { n: 1 }, { target: 'inbox/a.md' })
     state.raw.prepare("UPDATE jobs SET state = 'running'").run()
     state.close()
 
@@ -154,25 +158,35 @@ describe('任务队列', () => {
     const ran: unknown[] = []
     const next = new JobQueue(state, () => clock)
     next.register('classify', async (p) => void ran.push(p.n))
+    clock += 1000
     next.start()
+    expect(next.info(id)).toMatchObject({ state: 'queued', stateChangedAt: new Date(clock).toISOString() })
     await next.settle()
     expect(ran).toEqual([1])
     await next.stop()
   })
 
-  it('状态变化时通知订阅者', async () => {
-    const states: string[] = []
-    queue.onUpdate((_s, j) => j && states.push(j.state))
-    queue.register('classify', async () => {})
-    queue.enqueue('classify', {})
+  it('状态通知携带实际排队、开始和完成时间，完成记录重开后可读', async () => {
+    const states: { state: string; at: string }[] = []
+    queue.onUpdate((_s, j) => { if (j) states.push({ state: j.state, at: j.stateChangedAt }) })
+    queue.register('classify', async () => { clock += 2000 })
+    const queuedAt = new Date(clock).toISOString()
+    const id = queue.enqueue('classify', {})
+    clock += 1000
+    const startedAt = new Date(clock).toISOString()
     await queue.drain()
-    expect(states).toEqual(['queued', 'running', 'done'])
+    const finishedAt = new Date(clock).toISOString()
+    expect(states).toEqual([{ state: 'queued', at: queuedAt }, { state: 'running', at: startedAt }, { state: 'done', at: finishedAt }])
+    state.close()
+    state.open(file())
+    expect(queue.list({ state: 'done' }).items).toMatchObject([{ jobId: id, stateChangedAt: finishedAt }])
   })
 
   it('没有注册处理程序的任务标记为失败', async () => {
     const id = queue.enqueue('daily', {})
+    clock += 1000
     await queue.drain()
-    expect(job(id)?.state).toBe('failed')
+    expect(job(id)).toMatchObject({ state: 'failed', stateChangedAt: new Date(clock).toISOString() })
   })
 })
 

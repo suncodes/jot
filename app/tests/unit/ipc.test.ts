@@ -15,13 +15,18 @@ function makeHandlers(over: Partial<Handlers>): Handlers {
 }
 
 describe('IPC 分发', () => {
-  it('推理设置和对话覆盖使用有界档位，预览不接受密钥或任意参数', () => {
-    for (const reasoningEffort of ['auto', 'low', 'medium', 'high', 'off', 'minimal', 'xhigh', 'max']) {
-      expect(argSchemas['settings:set'].safeParse(modelSettings({ reasoningEffort: reasoningEffort as never })).success).toBe(true)
+  it('模型设置、连接测试和对话覆盖接受内置与自定义档位', () => {
+    for (const reasoningEffort of ['auto', 'low', 'medium', 'high', 'off', 'minimal', 'xhigh', 'max', 'ultra', 'vendor+extended']) {
+      expect(argSchemas['settings:set'].safeParse(modelSettings({ reasoningEffort })).success).toBe(true)
+      expect(argSchemas['settings:testModel'].safeParse({ reasoningEffort }).success).toBe(true)
       expect(argSchemas['agent:setReasoning'].safeParse({ conversationId: 'test', effort: reasoningEffort }).success).toBe(true)
     }
     expect(argSchemas['agent:setReasoning'].safeParse({ conversationId: 'test', effort: null }).success).toBe(true)
-    expect(argSchemas['settings:set'].safeParse(modelSettings({ reasoningEffort: 'arbitrary' as never })).success).toBe(false)
+    for (const reasoningEffort of ['', ' ', 'multi\nline', 'a'.repeat(65)]) {
+      expect(argSchemas['settings:set'].safeParse(modelSettings({ reasoningEffort })).success).toBe(false)
+      expect(argSchemas['settings:testModel'].safeParse({ reasoningEffort }).success).toBe(false)
+      expect(argSchemas['agent:setReasoning'].safeParse({ conversationId: 'test', effort: reasoningEffort }).success).toBe(false)
+    }
     expect(argSchemas['settings:reasoning'].safeParse({ baseUrl: '', model: '', apiKey: 'secret' }).success).toBe(false)
   })
   it('模型窗口／比例严格校验，输出配置已移除，预算预览不接受密钥', () => {

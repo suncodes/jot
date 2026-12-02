@@ -1,5 +1,10 @@
 // 界面文字集中在这里。用词见 docs/user-guide.md。
 import { GENERAL_ASSISTANT_NAME } from '@shared/capabilities'
+import { isBuiltInReasoningEffort, type ReasoningEffort } from '@shared/reasoning'
+
+export function reasoningEffortLabel(effort: ReasoningEffort): string {
+  return isBuiltInReasoningEffort(effort) ? t.reasoning.labels[effort] : effort
+}
 
 export const t = {
   appName: 'Jot',
@@ -7,13 +12,14 @@ export const t = {
     title: '推理强度',
     shortTitle: '推理',
     default: '默认',
-    labels: { auto: '不指定', off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '极限' },
+    labels: { auto: '不指定', off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高 (xhigh)', max: '极限 (max)', ultra: 'ultra' },
     sources: { 'model-default': '模型默认', global: '全局设置', conversation: '本对话覆盖', internal: '内部任务' },
-    hint: '预选高强度；不接受推理参数的模型可选不指定。较高强度可能更慢，输出预算由程序安排。',
-    unverified: '此接口的档位支持待验证；可通过测试连接或实际请求确认是否接受参数。',
+    hint: '档位由服务端决定是否接受。可用「测试连接」检查所选档位，或选「不指定」使用服务端默认。',
+    custom: '自定义…', customTitle: '自定义推理档位', customValue: '档位值',
+    customHint: '填写服务文档中的原始值。',
     requested: '请求强度', source: '设置来源', parameter: '发送参数', reported: '服务端回报',
     notSent: '尚无已发送参数记录', noParameter: '遵循服务端默认，未发送强度参数', notReported: '服务端未回报实际档位',
-    details: '模型与推理设置', loading: '正在读取可选档位…',
+    details: '模型与推理设置',
   },
   trash: { title: '回收站', intro: '删除的内容会保留在这里。目录及关联摘要一起恢复；已有同名内容不会被覆盖。', empty: '回收站为空', folder: '文件夹', files: (n: number) => `${n} 个文件`, scope: '查看删除范围' },
   actions: {
@@ -174,7 +180,7 @@ export const t = {
     traceActive: 'Trace2 已启用', tracePending: 'Trace2 已选，等待采集开启', repositories: (count: number) => `已发现仓库（${count}）`,
     unignore: '恢复采集', ignore: '忽略', summary: 'AI 活动摘要',
     localCollection: '本地采集照常保存会话和 Git 记录。',
-    summaryMaterials: '所选模型会收到活动记录中的任务片段、工具结果状态、文件路径和提交说明。',
+    summaryMaterials: '所选模型会收到任务片段、会话结论、工具结果节选、文件路径和提交说明。',
     model: '活动摘要模型', modelDeleted: '所选模型已删除', modelSelection: '当前选择', inheritModel: '跟随全局默认',
     includeDiff: '将提交代码差异提供给模型', summaryDate: '摘要日期', summarizeDate: '生成所选日期的摘要',
     summaryQueued: (count: number) => `已安排 ${count} 份活动摘要`, noRecordsForDate: '该日期没有活动记录',
@@ -289,11 +295,14 @@ export const t = {
     selectCommand: '记录动作', missingProfile: '此配置已移除，请返回重新选择。',
   },
   extensionAi: {
-    title: '配套 AI 能力包', together: '同时安装此 AI 能力包', install: '安装配套 AI 能力包', manage: '在智能体中管理',
+    title: '配套 AI 能力包', together: '同时安装此 AI 能力包', install: '安装', update: '更新', uninstall: '卸载', manage: '在智能体中管理',
     missing: '尚未安装', enabled: '已安装 · 已启用', disabled: '已安装 · 已停用', occupied: '目录待检查', unavailable: '包不可用',
-    independentHint: '安装后独立管理；停用、更新或卸载应用扩展不会改动 AI 能力包。',
+    independentHint: '此能力包可独立安装、更新和启停。',
     previewTitle: '安装 AI 能力包', installHint: '安装到当前笔记库，默认停用；之后在智能体中启用和管理。',
-    files: '能力包文件', installedToast: 'AI 能力包已安装，默认停用',
+    updateHint: '确认后替换整个能力包，包括下列本地修改，启停状态和技能绑定会保留。',
+    updateAvailable: '与随附版本有差异', upToDate: '已是最新', addedFiles: '新增文件', changedFiles: '替换文件', removedFiles: '移除文件',
+    uninstallTitle: '卸载配套 AI 能力包', uninstallHint: '卸载后可从此卡片重装。已有日报、草稿和工作日记配置会保留。',
+    files: '能力包文件', installedToast: 'AI 能力包已安装，默认停用', updatedToast: 'AI 能力包已更新', uninstalledToast: 'AI 能力包已卸载',
   },
   workDiary: {
     profileHint: '一个入口写当天草稿，首次进入新月份时补齐草稿与报告目录。',
@@ -522,6 +531,7 @@ export const t = {
     cancel: '取消',
     types: { classify: '归类', 'summarize-file': '生成摘要', daily: '日总结', reindex: '重建索引', 'find-synonyms': '检查同义', 'activity-summary': '活动摘要' },
     states: { unprocessed: '未生成摘要', queued: '排队中', running: '进行中', 'waiting-model': '等待模型', failed: '失败', done: '已完成', cancelled: '已取消' },
+    stateTimes: { queued: '排队时间', running: '开始时间', 'waiting-model': '等待开始时间', failed: '失败时间', done: '完成时间', cancelled: '取消时间' },
   },
 
   taxonomy: {
@@ -577,6 +587,7 @@ export const t = {
     overview: (s: { ideas: number; logs: number; files: number; notes: number; conversations: number }) =>
       [(s.ideas + s.logs) && `${s.ideas + s.logs} 条随手记`, s.files && `${s.files} 份文件`, s.notes && `${s.notes} 篇笔记`, s.conversations && `${s.conversations} 次对话`].filter(Boolean).join(' · '),
     empty: '这一天还没有记录。在下方记一条，或者点“补记”补上做过的事。',
+    activityOnly: '这一天采集了活动记录，可用于生成日总结。',
     kinds: { idea: '随手记', log: '随手记', file: '文件', conversation: 'AI 对话', note: '笔记' },
     pending: '待处理',
     daily: '日总结',
