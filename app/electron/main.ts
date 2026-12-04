@@ -156,6 +156,8 @@ function createTray(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  // 禁用 Windows 按 Alt 键显示的 Electron 原生应用菜单；托盘菜单仍单独保留。
+  Menu.setApplicationMenu(null)
   const secrets = createSecretStore(safeStorage)
 
   // 自动化测试用：指定软件认为的当前时间（之后照常往前走），这样不用真的等到晚上九点半

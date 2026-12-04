@@ -19,28 +19,34 @@ const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close() })
 
 describe.each(protocols)('%s 实际协议链', protocol => {
-  it('原生流式工具续跑、完整历史和系统提示计入预算，默认档不发送推理开关', async () => {
+  it('工具续跑遇到临时错误可重试，完整历史和系统提示计入预算，默认档不发送推理开关', async () => {
+    let toolRuns = 0
+    let followups = 0
     const fake = await startProtocolLlm(protocol, agentScript([
       () => ({ toolCall: { name: 'check', arguments: { value: '事实' } } }),
-      results => '收到' + results[0],
+      results => ++followups === 1
+        ? { status: 503, headers: { 'retry-after': '0' }, body: '{"error":{"message":"暂时不可用"}}' }
+        : '收到' + results[0],
     ]))
     cleanups.push(() => fake.close())
     const tmp = makeTmpDir('protocol'); cleanups.push(tmp.cleanup)
     const pi = await loadPi(), budgets: ContextBudget[] = []
     const host = new PiHost(path.join(tmp.dir, 'pi'), () => ({ protocol, baseUrl: fake.baseUrl, model: 'fixture', apiKey: 'protocol-fixture-key' }))
     const tool = pi.defineTool({ name: 'check', label: '核对', description: '返回实际参数', parameters: Type.Object({ value: Type.String() }),
-      async execute(_id, args) { return { content: [{ type: 'text', text: args.value }], details: undefined } } })
+      async execute(_id, args) { toolRuns++; return { content: [{ type: 'text', text: args.value }], details: undefined } } })
     const history = Array.from({ length: 9 }, (_, index) => '第' + index + '轮：' + '过去'.repeat(80))
     const session = await host.createSession({ cwd: tmp.dir, systemPrompt: '核对系统说明', tools: [tool], history, onBudget: value => budgets.push(value) })
     try {
       await session.prompt('核对当前材料')
       expect(session.messages.at(-1)).not.toHaveProperty('errorMessage')
       expect(session.getLastAssistantText()).toBe('收到事实')
-      expect(fake.wireRequests).toHaveLength(2)
+      expect(toolRuns).toBe(1)
+      expect(fake.wireRequests).toHaveLength(3)
       expect(budgets).toHaveLength(2)
       expect(budgets.every(value => !value.blocked)).toBe(true)
       expect(JSON.stringify(fake.wireRequests[1]!.body)).toContain('第0轮：')
       expect(JSON.stringify(fake.wireRequests[1]!.body)).toContain('事实')
+      expect(fake.wireRequests[2]!.body).toEqual(fake.wireRequests[1]!.body)
       for (const { body, headers } of fake.wireRequests) {
         expect(body).not.toHaveProperty('reasoning'); expect(body).not.toHaveProperty('thinking')
         expect(body).not.toHaveProperty('max_completion_tokens')

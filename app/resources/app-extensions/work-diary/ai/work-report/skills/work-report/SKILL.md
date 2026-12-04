@@ -1,6 +1,6 @@
 ---
 name: work-report
-description: 根据工作草稿、活动摘要、工程日志和正式报告生成或更新工作日报、周报、月报及 OKR 进展。
+description: 生成或更新工作日报、周报、月报及 OKR 进展。写日报时主动读取目标日与工作有关的活动摘要，必要时回溯 CLI 会话。
 required_tools: [read, find_files, list_directory, app_help, app_manage]
 ---
 # 保存正式报告
@@ -18,14 +18,14 @@ required_tools: [read, find_files, list_directory, app_help, app_manage]
 | monthly | references/monthly.md | [月报](references/monthly.md) |
 | okr | references/okr.md | [OKR](references/okr.md) |
 
-例如生成日报时传 {"name":"work-report:work-report","path":"references/daily.md"}。本入口不包含各报告的完整格式要求；配套规则尚未读取时先读取，不能按印象生成。只修改已有报告的一处时，按该处要求处理，无需把整篇重写成默认模板。
+例如生成日报时传 `{"name":"work-report:work-report","path":"references/daily.md"}`。读取本入口时省略 `path` 或传 `SKILL.md`。生成报告前先加载对应规则。补充或删减已有报告时，结合本轮要求和同一对话中已经确定的范围，保留用户未要求变动的内容。
 
 ## 路径与取材
 
-用 app_help 的 group=work_reports 查询分组；查询单项使用 name=work_reports.write 等实际完整名称。返回的 parameters 是 args 的结构，example 是 app_manage 的完整参数，可按实际值填入。
+用 app_help 的 group=work_reports 查询分组；查询单项使用 name=work_reports.write 等实际完整名称。返回的 parameters 是 args 的结构，example 是 app_manage 的完整参数，可按实际值填入。`prepare` 返回的 `source` 不要改成路径对象，保存时沿用它。
 
 1. 用 work_reports.profiles 查询入口名称、启停和公开 paths。多入口按用户选择；配置损坏需说明，不能当作未配置。
-2. work_reports.prepare 的 source 使用 {"kind":"profile","extensionId":"实际标识","profileId":"实际入口"}，request.kind 从上表选择。未指定日期可省略 date；后续沿用返回的 request，避免跨午夜改变周期。
+2. `work_reports.prepare` 的 `request.kind` 从上表选择。只有一个配置完整的入口时可省略 `source`，多入口使用实际的 `extensionId` 和 `profileId`。未指定日期可省略 `date`。后续沿用返回的 `source` 和 `request`，避免重新手拼路径或跨午夜改变周期。
 3. 没有入口时使用用户明确的 paths，例如 {"kind":"paths","paths":{"root":"content/实际工作根","draftDirectory":"草稿/{{yyyy}}年{{MM}}月","reportDirectory":"正式/{{yyyy}}年{{MM}}月","filename":"{{yyyy}}-{{MM}}-{{dd}}.md","worklogDirectory":null}}。不猜固定目录，不要求安装应用插件，也不另存 AI 配置。
 
 prepare 只计算候选，不代表文件存在。path 是正式目标，days 是逐日草稿和正式日报，months 含原始 OKR、正式 OKR 和月报，weekly 是相交周报的实际路径。跨月／年使用这些路径，不手算另一套目录。省略日期取本地今天，周报周一至周五，当前周／月截至今天；周报归实际结束日所在月。
@@ -34,19 +34,19 @@ prepare 只计算候选，不代表文件存在。path 是正式目标，days �
 
 ## 事实与保存
 
-草稿决定日报主线，活动摘要和工程日志补充进展。按日报规则用 work_reports.activity 读取当天的摘要与新增证据，并定点核对关键成果。周月报优先汇总正式日报或周报，OKR 从正式材料提炼进展。区分计划、分析、实现、静态校验、真实联调和发布。保留原文数量、范围和状态，同一事实只计一次。
+草稿决定日报主线。生成或重新汇总日报时，默认用 `work_reports.activity` 读取目标日的相关活动摘要及新增证据，按日报规则决定是否回溯原始 CLI 会话。用户明确提到加班、跨日补记或要求并入上一日未汇报的进展时，再扩展到前一日。周月报优先汇总正式日报或周报，OKR 从正式材料提炼进展。区分计划、分析、实现、静态校验、真实联调和发布，同一成果只写一次。
 
-用户要求生成或更新正式报告时，调用 work_reports.write，传同一 source、prepare 返回的 request 和 body。body 只传报告正文，不带 frontmatter；应用直接保存计算出的唯一正式目标并保留已有属性，无需先预览或再次询问。完整调用形如：
+用户要求生成或更新正式报告时，调用 `work_reports.write`，沿用 `source` 和 `prepare` 返回的 `request`。`body` 只放正文。需要跨轮累积的日报事项使用单独的 `coverage` 参数。应用保留正式目标原有属性并回读核对。日报写入参数示例。
 
 ~~~json
-{"operation":"work_reports.write","args":{"source":{"kind":"profile","extensionId":"work-diary","profileId":"today"},"request":{"kind":"daily","date":"2026-11-24"},"body":"# 工作日报\n\n有材料依据的今日进展。"}}
+{"operation":"work_reports.write","args":{"source":{"kind":"profile","extensionId":"work-diary","profileId":"today"},"request":{"kind":"daily","date":"2026-11-24"},"body":"# 工作日报\n\n已完成接口联调。","coverage":{"covered":["接口已联调"],"deferred":[]}}}
 ~~~
 
 示例的入口、日期和正文须换成本次实际值。app_manage 只接收一个完整 JSON 参数对象；正文换行、引号按 JSON 转义，JSON 外不要附带说明文字或第二个对象。调用失败先按错误和 app_help 修正，不原样重复失败参数。
 
 不使用普通 write_files 代替正式报告操作，也不传 path、skipConfirm；草稿和草稿 OKR 不随之修改。用户只要建议／对比／不保存时只回答。
 
-保存正文用从正式目标到来源的相对 Markdown 链接，不用本轮片段编号；特殊字符需 URL 编码。跨盘外部来源用标准 file URL。以 updated／failed 为准判断保存结果，失败或停止不声称已保存。
+工作日报默认采用可直接转发的正文，去掉来源栏目、脚注、本地路径和会话标识。用户明确要求提供依据时，在对话中给出，或按用户指定写入正文。周报、月报和 OKR 保留对应规则的引用口径。以 `updated` 和 `failed` 判断保存结果。
 
 ## 完成前检查
 

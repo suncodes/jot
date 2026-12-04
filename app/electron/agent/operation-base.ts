@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { SearchFilter } from '@shared/types'
+import type { WorkReportPlan, WorkReportSource } from '@shared/work-reports'
 import { JotError } from '@shared/result'
 import type { AppOperations } from '../operations/service'
 import type { AgentFiles, ConfirmFiles } from './files'
@@ -10,6 +11,12 @@ export interface OperationContext {
   conversationId: string
   confirm: ConfirmFiles
   signal?: AbortSignal
+  readSession?: (activityPath: string, sessionKey: string) => boolean
+  registerSession?: (activityPath: string, sessionKey: string) => void
+  workReport?: {
+    includePrevious: boolean; verifySessions: boolean; deferRequested: boolean; showActivityDates?: boolean; plan?: WorkReportPlan; source?: WorkReportSource
+    previousWrite?: { source: WorkReportSource; request: WorkReportPlan['request'] }; topics?: string[]; readDates: Set<string>
+  }
 }
 export interface Operation {
   name: string

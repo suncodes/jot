@@ -1,13 +1,14 @@
 import fs from 'node:fs/promises'
-import { ACTIVITY_DIRECTORY, ACTIVITY_PROPERTY, isActivityDocument } from '@shared/activity'
+import path from 'node:path'
+import { ACTIVITY_CLIS, ACTIVITY_DIRECTORY, ACTIVITY_PROPERTY, isActivityDocument } from '@shared/activity'
 import { JotError } from '@shared/result'
 import type { Doc } from '@shared/types'
 import type { IndexService } from '../index/index'
 import { localIso } from '../util/time'
 import { stringifyDoc } from '../vault/frontmatter'
 import type { VaultService } from '../vault/vault'
-import { activityId, activityText } from './system'
-import type { ActivityEvent, ActivityRepository } from './types'
+import { activityId, activityText, matchesActivityTopics } from './system'
+import type { ActivityEvent, ActivityRepository, ActivitySessionReference } from './types'
 
 const facts = /<!-- jot-activity:facts -->\n([\s\S]*?)\n<!-- \/jot-activity:facts -->/
 const summary = /<!-- jot-activity:summary -->\n([\s\S]*?)\n<!-- \/jot-activity:summary -->/
@@ -16,6 +17,7 @@ const factTitle = '## 已采集记录'
 const usageHeader = /^使用情况 · .+\n+/m
 const reportFact = /^- \d{2}:\d{2}:\d{2} · (?:(?:本机提交|仓库提交) · |[^·\n]+ · (?:会话结论|工具结果) · )/
 const markdown = (text: string): string => text.replace(/[\\`*_[\]{}<>|]/g, '\\$&')
+const unescapeMarkdown = (text: string): string => text.replace(/\\([\\`*_[\]{}<>|])/g, '$1')
 
 export function activityPath(date: string, repository?: ActivityRepository): string {
   const name = repository
@@ -108,6 +110,29 @@ function factBlocks(text: string): string[] {
   return text.split(/(?=^- \d{2}:\d{2}:\d{2} · )/m)
 }
 
+export function activitySessionReferences(doc: Doc, topics: readonly string[] = []): ActivitySessionReference[] {
+  const references = new Map<string, ActivitySessionReference>()
+  const block = facts.exec(doc.body.replaceAll('\r\n', '\n'))?.[1] ?? ''
+  const relevant = new Set<string>()
+  for (const match of block.matchAll(/^- (\d{2}:\d{2}:\d{2}) · ([^·\n]+?) · (.+) <!-- jot-event [a-f0-9]{64} ([a-f0-9]{64}) \d+ [\w-]+ -->$/gm)) {
+    const at = match[1]!, label = match[2]!, text = match[3]!, sessionKey = match[4]!
+    const cli = ACTIVITY_CLIS.find(name => name === label)
+    const source = /.* · 会话 ([^·]+) · 来源 ([^·]+?)(?: · 工作目录 ([^·]+?))?(?: · 模型 [^·]+)?(?: · Token \d+)?$/.exec(text)
+    if (!cli || cli === 'Grok' || !source) continue
+    const session = unescapeMarkdown(source[1]!.trim()), file = unescapeMarkdown(source[2]!.trim())
+    if (session.length > 200 || !file || file !== path.basename(file)) continue
+    const directory = unescapeMarkdown(source[3]?.trim() ?? '')
+    const item = references.get(sessionKey) ?? { sessionKey, cli, session, firstAt: at, lastAt: at, files: [], directories: [] }
+    if (at < item.firstAt) item.firstAt = at
+    item.lastAt = at > item.lastAt ? at : item.lastAt
+    if (!item.files.includes(file)) item.files.push(file)
+    if (directory && !item.directories.includes(directory)) item.directories.push(directory)
+    references.set(sessionKey, item)
+    if (matchesActivityTopics(unescapeMarkdown(text), topics)) relevant.add(sessionKey)
+  }
+  return [...references.values()].filter(item => relevant.has(item.sessionKey))
+}
+
 /** 先提供成果和提交，任务目标与常规执行记录随后作为背景。 */
 export function prioritizeActivityMaterial(text: string): string {
   const primary: string[] = [], context: string[] = []
@@ -119,10 +144,16 @@ export function prioritizeActivityMaterial(text: string): string {
 }
 
 /** 两种日报取同一份活动摘要和摘要之后的成果记录。 */
-export function activityReportMaterial(doc: Doc): string {
-  const saved = summary.exec(doc.body)?.[1]?.replace(/^## AI 活动摘要\s+/, '').trim()
-  const pending = factBlocks(activityMaterial(doc, !saved).text).filter(block => reportFact.test(block)).join('').trim()
-  return [saved && '已保存的活动摘要\n' + saved, pending && '待核对的活动证据\n' + pending].filter(Boolean).join('\n\n')
+export function activityReportMaterial(doc: Doc, topics: readonly string[] = []): string {
+  const saved = summary.exec(doc.body.replaceAll('\r\n', '\n'))?.[1]?.replace(/^## AI 活动摘要\s+/, '').trim()
+  const matches = (text: string) => matchesActivityTopics(unescapeMarkdown(text), topics)
+  let inTopic = false
+  const selected = !saved || !topics.length ? saved : saved.split(/\n{2,}|\n(?=#{1,6}\s|[-*] |\d+\. )/).filter(section => {
+    if (/^#{1,6}\s/.test(section)) inTopic = matches(section.split('\n', 1)[0]!)
+    return inTopic || matches(section)
+  }).join('\n\n')
+  const pending = factBlocks(activityMaterial(doc, !saved).text).filter(block => reportFact.test(block) && matches(block)).join('').trim()
+  return [selected && '已保存的活动摘要\n' + selected, pending && '待核对的活动证据\n' + pending].filter(Boolean).join('\n\n')
 }
 
 export async function writeFacts(vault: VaultService, rel: string, date: string, events: ActivityEvent[], repository?: ActivityRepository): Promise<boolean> {

@@ -8,7 +8,7 @@ import { makeTmpDir } from './tmp'
 import { startFakeLlm } from './fake-llm'
 
 /** 仅使用隔离虚构库和本地假模型。 */
-export async function testApp(emit: CoreOptions['emit'] = () => {}) {
+export async function testApp(emit: CoreOptions['emit'] = () => {}, activityDiscovery?: CoreOptions['activityDiscovery']) {
   const tmp = makeTmpDir('file-first-pipelines')
   const fake = await startFakeLlm(req => JSON.stringify(String(req.messages[0]?.content).includes('任务技能：jot-core:content-organize')
     ? { directoryPath: 'content/工作', tags: ['需求'], people: [], confidence: 0.95, reason: '测试建议' }
@@ -20,7 +20,7 @@ export async function testApp(emit: CoreOptions['emit'] = () => {}) {
   const root = path.join(tmp.dir, 'vault')
   const appExtensionCandidates = path.join(tmp.dir, 'app-extension-candidates')
   const makeCore = () => new Core({ now: () => now, userDataDir: path.join(tmp.dir, 'user'), secrets: { encrypt: s => s, decrypt: s => s },
-    bundledAppExtensionRoot: appExtensionCandidates,
+    bundledAppExtensionRoot: appExtensionCandidates, activityDiscovery,
     devModel: { baseUrl: fake.baseUrl, apiKey: 'fake', model: 'fake' }, emit })
   let core = makeCore()
   await core.settings.load()

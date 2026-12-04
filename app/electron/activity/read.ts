@@ -25,7 +25,7 @@ export function jsonObject(text: string): Record<string, unknown> | undefined {
 }
 
 /** 只确认已完整换行的记录。大行可跳过，末尾半行留到下次。 */
-export async function readLines(file: string, start: number, end: number, read: (line: string, offset: number) => void, signal?: AbortSignal): Promise<number> {
+export async function readLines(file: string, start: number, end: number, read: (line: string, offset: number) => void | false, signal?: AbortSignal): Promise<number> {
   if (start >= end) return start
   let offset = start
   let position = start
@@ -39,7 +39,7 @@ export async function readLines(file: string, start: number, end: number, read: 
       const part = chunk.subarray(from, newline)
       if (length + part.length <= maxLine) {
         const line = (parts.length ? Buffer.concat([...parts, part]) : part).toString('utf8').trim()
-        if (line) read(line, offset)
+        if (line && read(line, offset) === false) return position + newline + 1
       }
       length = 0
       parts = []

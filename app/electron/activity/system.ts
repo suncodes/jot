@@ -22,6 +22,12 @@ export function activityText(value: unknown, limit = 260): string {
     .slice(0, limit)
 }
 
+export function matchesActivityTopics(text: string, topics: readonly string[]): boolean {
+  if (!topics.length) return true
+  const normalized = text.normalize('NFKC').toLowerCase()
+  return topics.some(topic => normalized.includes(topic.normalize('NFKC').toLowerCase()))
+}
+
 export function windowsPath(value: string): string | undefined {
   const mount = /^\/mnt\/([a-z])(?:\/(.*))?$/i.exec(value)
   if (mount) return path.win32.normalize(mount[1]!.toUpperCase() + ':\\' + (mount[2] ?? ''))

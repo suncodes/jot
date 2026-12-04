@@ -8,6 +8,7 @@ const artifact = /[\w\p{L}-]\.(?:md|jsonl?|ya?ml|csv|tsv|xml|log|txt|html|zip|on
 const sensitive = /(?:^|[^a-z])(?:password|passwd|credentials?|secrets?|authorization|cookie|api[_ -]?key|private[_ -]?key|access[_ -]?token)(?:[^a-z]|$)|\btoken\s*[:=]\s*["']?[a-z0-9_-]{8,}|密码|密钥|凭证/i
 const secretFile = /(?:^|[\s=:"'\x60\\/])\.(?:env(?:[.\w-]*)?|ssh|aws)(?:[\\/ "'\x60]|$)/i
 const logHeader = /^(?:Chunk ID:|Wall time:|Process (?:exited with code|running with session ID)|Exit code:|Original token count:|(?:Final )?Output:|Script (?:completed|running)\b)/i
+const privateKeyBlock = /-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/g
 
 export function textBlocks(value: unknown): string[] {
   if (typeof value === 'string') return [value]
@@ -78,7 +79,7 @@ function reportLines(value: Record<string, unknown>, prefix = '', depth = 0): st
 export function toolEvidence(texts: string[]): string {
   const candidates = new Map<string, number>()
   for (const text of texts) {
-    for (const raw of text.split(/\r?\n/)) {
+    for (const raw of text.replace(privateKeyBlock, '').split(/\r?\n/)) {
       const line = raw.trim()
       if (!line || line.length > 12_000 || logHeader.test(line) || sensitive.test(line) || secretFile.test(line)) continue
       const structured = line.startsWith('{') ? jsonObject(line) : undefined
@@ -98,9 +99,18 @@ export function toolEvidence(texts: string[]): string {
   return [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([text]) => text).join('；').slice(0, 1_200)
 }
 
-export function assistantEvidence(text: string): string {
-  const lines = text.replace(/^(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?^(?:\x60{3,}|~{3,})[^\n]*$/gm, '').split(/\r?\n/)
+function visibleLines(text: string): string[] {
+  return text.replace(privateKeyBlock, '')
+    .replace(/^[ \t]*(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*(?:\x60{3,}|~{3,})[^\n]*$|(?![\s\S]))/gm, '').split(/\r?\n/)
     .map(line => line.trim()).filter(line => line && !sensitive.test(line) && !secretFile.test(line))
+}
+
+export function transcriptEvidence(text: string): string {
+  return activityText(visibleLines(text).join('\n'), 2400)
+}
+
+export function assistantEvidence(text: string): string {
+  const lines = visibleLines(text)
   const excerpt = lines.filter((line, index) => index === 0 || metric.test(line) || result.test(line) || artifact.test(line))
   return activityText(excerpt.map(line => line.slice(0, 420)).join('\n'), 1_000)
 }

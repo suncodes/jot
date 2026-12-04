@@ -172,20 +172,29 @@ export type WorkReportSource =
 
 export interface WorkReportPlan extends WorkReportPreview {
   request: Required<WorkReportRequest>
-  days: { date: string; draftPath: string; reportPath: string }[]
+  days: WorkReportDay[]
+  previousDay?: WorkReportDay
   months: { month: string; draftDirectory: string; reportDirectory: string; draftOkrPath: string; reportOkrPath: string; monthlyPath: string }[]
   weekly: WorkReportPreview[]
   worklogDirectory: string | null
 }
 
+interface WorkReportDay { date: string; draftPath: string; reportPath: string }
+
 export function planWorkReport(options: WorkReportPaths, request: WorkReportRequest, now: Date): WorkReportPlan {
   const target = previewWorkReport(options, request, now)
   const days: WorkReportPlan['days'] = [], months = new Map<string, WorkReportPlan['months'][number]>()
   const weekly = new Map<string, WorkReportPreview>()
-  for (let day = target.from; day <= target.to; day = shiftDay(day, 1)) {
+  const dailyMonth = (day: string) => {
     const calendar = calendarDate(day)
-    const month = previewWorkReportMonth(options, new Date(calendar.getUTCFullYear(), calendar.getUTCMonth(), calendar.getUTCDate(), 12))
-    days.push({ date: day, draftPath: month.dailyDraft.path, reportPath: previewWorkReport(options, { kind: 'daily', date: day }, now).path })
+    const local = new Date(2000, 0, 1, 12)
+    local.setFullYear(calendar.getUTCFullYear(), calendar.getUTCMonth(), calendar.getUTCDate())
+    return previewWorkReportMonth(options, local)
+  }
+  const dayEntry = (date: string, draftPath: string): WorkReportDay => ({ date, draftPath, reportPath: previewWorkReport(options, { kind: 'daily', date }, now).path })
+  for (let day = target.from; day <= target.to; day = shiftDay(day, 1)) {
+    const month = dailyMonth(day)
+    days.push(dayEntry(day, month.dailyDraft.path))
     if (!months.has(month.month)) {
       months.set(month.month, { month: month.month, draftDirectory: month.draftDirectory, reportDirectory: month.reportDirectory,
         draftOkrPath: month.draftOkrPath, reportOkrPath: previewWorkReport(options, { kind: 'okr', date: day }, now).path,
@@ -194,6 +203,8 @@ export function planWorkReport(options: WorkReportPaths, request: WorkReportRequ
     const week = previewWorkReport(options, { kind: 'weekly', date: day }, now)
     if (week.to >= target.from && week.from <= target.to) weekly.set(week.path, week)
   }
+  const previous = target.kind === 'daily' && target.date > '0001-01-01' ? shiftDay(target.date, -1) : undefined
   return { ...target, request: { kind: target.kind, date: target.date }, days, months: [...months.values()],
-    weekly: [...weekly.values()], worklogDirectory: options.worklogDirectory }
+    weekly: [...weekly.values()], worklogDirectory: options.worklogDirectory,
+    ...(previous ? { previousDay: dayEntry(previous, dailyMonth(previous).dailyDraft.path) } : {}) }
 }

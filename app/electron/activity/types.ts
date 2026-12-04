@@ -49,12 +49,23 @@ export interface SessionContext {
 }
 
 export interface SessionCursor {
+  file?: string
   offset: number
   size: number
   mtime: number
   birthtime: number
   context: SessionContext
   evidenceVersion?: number
+}
+
+export interface ActivitySessionReference {
+  sessionKey: string
+  cli: ActivityCli
+  session: string
+  firstAt: string
+  lastAt: string
+  files: string[]
+  directories: string[]
 }
 
 export interface ActivityState {

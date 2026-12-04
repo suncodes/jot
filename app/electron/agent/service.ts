@@ -18,6 +18,7 @@ import { DIRS, monthlyPath } from '../vault/paths'
 import type { VaultService } from '../vault/vault'
 import { loadPi, type PiHost } from './pi'
 import { createTools } from './tools'
+import type { OperationContext } from './operation-base'
 import { sdkToolFailure } from './tool-errors'
 import type { AppOperations } from '../operations/service'
 import { packageText, packageSegments, type PackageSnapshot } from '../vault/package-files'
@@ -25,6 +26,7 @@ import { AgentFiles, type AgentFileDeps } from './files'
 import type { ContextBudget } from '@shared/model-budget'
 import { ConversationCompactor } from './compaction'
 import type { ConversationSnapshot, ConversationSummary } from '@shared/conversation-export'
+import type { WorkReportRequest, WorkReportSource } from '@shared/work-reports'
 
 // Agent 服务：用 Pi 管理 AI 助手的对话。对话列表和消息存在状态库里（给界面用），
 // 每轮 Pi 会话只在内存中，历史问题／回答从消息恢复；文件读写经过库服务。
@@ -33,10 +35,47 @@ import type { ConversationSnapshot, ConversationSummary } from '@shared/conversa
 const DEFAULT_TITLE = '新对话'
 const MARKER = new RegExp(CITATION_SOURCE, 'g')
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const WORK_REPORT_SKILL = 'work-report:work-report'
+const dailyReportQuestion = /日报|工作总结|work-report:work-report/i
+const reportRevision = /^(?:修改|调整|补充|补上|重写|重新|少了|删掉|去掉|再改)/
+const crossDayRequest = /跨日|跨天|(?:昨天|昨日|前一日)[^。！？；\n]{0,24}(?:并入|纳入|补进今天|写[到进]今天)|(?:并入|纳入|补记|补上)[^。！？；\n]{0,18}(?:昨天|昨日|昨晚|前一日)/
+const overtimeRequest = /加了?班|昨晚[^。！？；\n]{0,18}继续/
+const noOvertime = /(?:没有|没|未|不存在|不算|不是|非)(?:再|有)?加班|(?:不用|无需|不必|不要|无须|别)\s*加班/
+const currentDayOnly = /(?:不用|无需|不必|不要|无须|别)\s*(?:跨日|跨天)|(?:不|不用|无需|不必|不要|无须|别)(?:合并|并入|纳入|补记|统计|计入|考虑|涉及)\s*(?:前一日|昨天|昨日|昨晚|加班|跨日|跨天)|(?:只|仅)(?:写|统计|汇报)(?:今天|当日|当天)/
+const sessionRequest = /(?:原始|真实|原|对应的?)\s*(?:Agent\s*|Codex\s*|CLI\s*)?会话|(?:Agent|Codex|CLI)\s*(?:对应的?)?会话|会话原文/i
+const deferredReport = /(?:顺延|延后|延迟)(?:到|至)?(?:明日|明天)|留到(?:明日|明天)(?:再)?(?:写|汇报|复核|继续)|(?:移|放)到(?:明日|明天)(?:的)?计划/
+const reportDateLabels = /(?:标注|标明|注明|分开写|单列)[^。！？；\n]{0,12}(?:日期|时间|昨日|昨天|加班|跨日)/
+
+function workReportTurn(question: string, explicit: boolean, history: ChatMessage[]): OperationContext['workReport'] {
+  const prior = history.findLast(message => message.role === 'user' && dailyReportQuestion.test(message.text))
+  const text = question.replace(/^[$/]work-report:work-report\s*/, '')
+  const revising = reportRevision.test(text) || /(?:更新|修改|修订|补进|重做)[^。！？；\n]{0,12}日报/.test(text)
+  if (!explicit && !dailyReportQuestion.test(question) && !(revising && prior)) return undefined
+  const previousRequest = revising ? prior?.text ?? '' : ''
+  const includesPrevious = (text: string) => !currentDayOnly.test(text) && (crossDayRequest.test(text) || !noOvertime.test(text) && overtimeRequest.test(text))
+  const saved = revising ? history.flatMap(message => message.toolCalls ?? []).flatMap(call => {
+    if (call.name !== 'app_manage' || !call.ok) return []
+    const input = call.input as { operation?: string; args?: { source?: WorkReportSource; request?: WorkReportRequest } } | undefined
+    const args = input?.args
+    if (input?.operation !== 'work_reports.write' || !args?.source || args.request?.kind !== 'daily' || !args.request.date) return []
+    return [{ source: args.source, request: { kind: args.request.kind, date: args.request.date } }]
+  }).at(-1) : undefined
+  return {
+    includePrevious: includesPrevious(question) || !currentDayOnly.test(question) && !noOvertime.test(question) && includesPrevious(previousRequest),
+    verifySessions: sessionRequest.test(question) || sessionRequest.test(previousRequest),
+    deferRequested: deferredReport.test(question),
+    showActivityDates: reportDateLabels.test(text.replace(/(?:不要|不用|不必|无需|无须|别)(?:标注|标明|注明|分开写|单列)[^。！？；\n]*/g, '')),
+    previousWrite: saved,
+    readDates: new Set(),
+  }
+}
 
 export function buildSystemPrompt(skills: CapabilitySkill[], now = new Date()): string {
   const today = localIso(now)
   const automatic = skills.filter(skill => !skill.manualOnly)
+  const report = skills.some(skill => skill.id === WORK_REPORT_SKILL)
+    ? '\n- 工作日报（含重新汇总）先加载 work-report:work-report 的 references/daily.md，再调用 prepare、读取草稿和 activity、continuity。只有一个工作入口时，prepare 可只传 request: {kind:"daily"}。仅用户明确要求加班或跨日补记时合并前一日。要求回溯时看 activity 的 excerpts，不足再用 work_reports.session。整篇保存登记 coverage，顺延填入 coverage.deferred。'
+    : ''
   const skillLines = automatic.length
     ? `\n\n## 可用的技能\n任务和下面某一项吻合时，先调用 use_skill 取得做法说明，再按说明去做。用技能名和包内相对路径按需读取配套资料。\n${automatic.map((s) => `- ${s.id}：${s.description}`).join('\n')}`
     : ''
@@ -64,9 +103,9 @@ export function buildSystemPrompt(skills: CapabilitySkill[], now = new Date()): 
 - 普通问答、建议或草稿回答不写文件。只有用户明确要求保存、新建、编辑、改名、移动或回收时才操作；记录想法默认写 ${monthlyPath(DIRS.ideas, today)}/，普通新文档无明确目录默认写 ${monthlyPath(DIRS.inbox, today)}/，使用有含义的文件名；用户指定目录按明确目标执行，不把明确路径自动改到其他月份或目录。
 - 明确的新建、局部编辑、属性修改、新建目录、改名和移动可连贯执行。小改动先 read 再 edit_file，用唯一原文匹配，保留 frontmatter、换行和空白；write_files 写完整文件，需保留的内容应先读出并包含在拟写原文中；匹配失败重读后调整，不能悄悄改成整篇覆盖。
 - write_files 可新建文本；替换已有文件完整内容（包括 frontmatter）、edit_file 替换大部分内容以及 trash 回收必须由界面确认。一次列全本批实际目标，范围新增再确认；用户取消或停止后不要换工具绕过。
-- 工作总结按需用 app_help 查询 work_reports 分组；用户要求生成时，prepare 计算范围和正式目标，按返回的 request 用 work_reports.write 直接保存该报告，无需先预览或再次确认。普通文件仍按上述规则确认。
+- 工作总结用 app_help 查询 work_reports 分组，沿用 prepare 返回的 request 用 work_reports.write 保存指定报告。${report}
 - 其他同名目标不静默覆盖；库内容移动会处理附件组与可确定的普通链接，跨库移动不自动改写已有链接，报告返回的未更新项。库外文件直接访问，不自动复制入库，不进入内容索引、时间线或分类。库内回收使用应用回收站，库外回收使用系统回收站；永久清理仅用 trash.purge 确认执行，不顺带删除未列出的摘要／引用。
-- 保存报告内的来源用相对文件链接，不将本轮片段编号当作永久链接；写完在回答中提供实际文件链接（库内相对路径，库外 file URL）。写完说明实际路径和结果；部分失败须明确报告。工具失败不等于成功，不编造执行结果。
+- 工作日报正文默认省略来源标注。其他报告需要写来源时使用相对文件链接。写完在回答中提供实际文件链接（库内相对路径，库外 file URL）。部分失败须明确报告。
 - 灵感／补记用 records 操作，普通笔记可用 records.note。管理操作先 app_help 查参数，再 app_manage：词条、待处理、回收、任务、会话、设置和维护；能力管理在capabilities组，先查帮助。全局解除、永久清理、删会话需确认，当前会话不能自删。
 - 任务返回 jobId 只表示已安排，用 jobs.get 查状态。导入／导出使用系统窗口。不运行命令；本库 .jot、数据库和附属属性通过专用管理操作，不通过普通文件工具直接改。
 
@@ -352,13 +391,14 @@ export class AgentService {
   // ---------- 会话 ----------
 
   /** 每轮新会话，只带问题／回答文字；旧工具正文不再作为当前材料重放。 */
-  private async session(conversationId: string, run: Run, skills: ManagedSkill[], resources: Map<string, PackageSnapshot>, history: ChatMessage[], modelConfig: ModelConfig): Promise<Live> {
+  private async session(conversationId: string, run: Run, skills: ManagedSkill[], resources: Map<string, PackageSnapshot>, history: ChatMessage[], modelConfig: ModelConfig, question: string): Promise<Live> {
     this.live.get(conversationId)?.session.dispose()
     this.live.delete(conversationId)
     const { vault, index } = this.deps
     const citable = new Map<string, Chunk>()
     const emit = (event: Record<string, unknown>) => this.deps.emit({ runId: run.runId, conversationId, ...structuredClone(event) } as AgentEvent)
     const context = run.context!
+    const workReport = skills.some(skill => skill.id === WORK_REPORT_SKILL) ? workReportTurn(question, context.skillIds.includes(WORK_REPORT_SKILL), history) : undefined
     const tools = createTools(await loadPi(), index, {
       scope: () => run.scope,
       cite: chunk => citable.set(chunk.chunkId, chunk),
@@ -387,10 +427,15 @@ export class AgentService {
         if (value === null) throw new JotError('NOT_FOUND', '技能资源不存在：' + relative)
         return value
       },
-    }, { app: this.deps.operations(), conversationId }).filter(tool => tool.name === 'use_skill' ? skills.length > 0 : context.agent.toolIds.includes(tool.name))
+    }, { app: this.deps.operations(), conversationId, workReport }).filter(tool => tool.name === 'use_skill' ? skills.length > 0 : context.agent.toolIds.includes(tool.name))
+    const reportInstruction = workReport ? [
+      workReport.previousWrite ? '本对话最近保存的日报目标：' + JSON.stringify(workReport.previousWrite) + '。追改同一日报时，work_reports.write 可同时省略 source 和 request。' : '',
+      workReport.includePrevious ? '本轮按跨日补记处理。用 work_reports.activity 分别读取前一日和目标日。在今日进展中按项目串联各阶段的具体成果。用户要求注明日期时再写日期，默认省略日期、加班和补报的标题、前缀及括注。' : '',
+      workReport.deferRequested ? '本轮用户要求顺延事项。使用 work_reports.write 的 args.coverage，covered 写已汇报成果，deferred 逐项提供 result 和 next，与正文的明日计划一起保存。' : '',
+    ].filter(Boolean).join('\n') : ''
     const session = await this.deps.executor.session({
       cwd: vault.path,
-      systemPrompt: buildSystemPrompt(skills, this.deps.now?.()) + '\n\n当前智能体的做事说明：\n' + context.agent.instructions,
+      systemPrompt: buildSystemPrompt(skills, this.deps.now?.()) + '\n\n当前智能体的做事说明：\n' + context.agent.instructions + (reportInstruction ? '\n\n' + reportInstruction : ''),
       tools, modelConfig, reasoningEffort: context.reasoningEffort,
       onReasoning: reasoning => { context.reasoning = reasoning; this.checkpoint(conversationId, run, true) },
       prepareRequest: (payload, limits, model) => this.compactor.prepare(conversationId, history, context.strict, payload, limits, model, run.controller.signal, waiting => {
@@ -566,7 +611,7 @@ export class AgentService {
       if (run.aborted) throw new Error('已停止')
       const history = this.messages(conversationId).filter(message => message.messageId !== userMessageId)
       if (!modelConfig) throw modelError ?? new JotError('LLM_NOT_CONFIGURED', '还没有配置模型')
-      live = await this.session(conversationId, run, skills, resources, history, modelConfig)
+      live = await this.session(conversationId, run, skills, resources, history, modelConfig, question)
       if (run.aborted) throw new Error('已停止')
       const now = this.deps.now?.() ?? new Date()
       const stamp = `${localIso(now).slice(0, 16).replace('T', ' ')} ${WEEKDAYS[now.getDay()]}`

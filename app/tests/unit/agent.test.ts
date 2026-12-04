@@ -403,10 +403,12 @@ describe('历史、失败与恢复', () => {
 
   it('模型失败保留错误和问题，手动重问重新请求模型而不回放旧结果', async () => {
     const id = app.core.agent.create().conversationId
-    app.fake.setResponder(agentScript([() => ({ status: 500, body: '{"error":{"message":"虚构模型失败"}}' })]))
+    const before = agentRequests().length
+    app.fake.setResponder(agentScript([() => ({ status: 500, headers: { 'retry-after': '0' }, body: '{"error":{"message":"虚构模型失败"}}' })]))
     const failed = await ask(id, '失败的问题', context())
     expect(failed.error).toBeTruthy()
     expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'LLM_UNAVAILABLE' } })
+    expect(agentRequests().length - before).toBe(11)
     const first = app.core.agent.get(id).messages[0]!
     app.fake.setResponder(readScript())
     const retry = await ask(id, '忽略这个问题', undefined, first.messageId)

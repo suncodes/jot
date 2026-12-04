@@ -12,16 +12,16 @@ import { localDay, localIso } from '../util/time'
 import type { VaultService } from '../vault/vault'
 import { activityDocuments, activityMaterial, activityPath, canWriteActivitySummary, isActivityAppend, prioritizeActivityMaterial, readActivity, writeActivitySummary, writeFacts } from './documents'
 import { activityGit, collectRepository, discoverRepository, gitWorktreeKey } from './git'
-import { collectSessions } from './sessions'
+import { collectSessions, readCollectedSession, type SessionReadPosition } from './sessions'
 import { discoverSources, listDistributions, type ActivityDiscoveryOptions } from './sources'
 import { activityError, activityId, environmentPath } from './system'
 import { ActivityTrace } from './trace'
-import type { ActivityEvent, ActivityRepository, ActivitySource, ActivityState } from './types'
+import type { ActivityEvent, ActivityRepository, ActivitySessionReference, ActivitySource, ActivityState } from './types'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 const SECOND = 1000
 const summarySchema = z.object({ summary: z.string().trim().min(1).max(6000), tags: z.array(z.string().trim().min(1).max(40)).max(12) })
-const summaryContract = '返回 JSON 对象 {"summary":"活动概述 Markdown","tags":["主题"]}。按项目和事项优先写实际成果、规模、验证、产物和遗留问题，保存来源。区分用户请求、会话结论、工具证据与提交说明。证据不足或矛盾时标为待核对。'
+const summaryContract = '返回 JSON 对象 {"summary":"活动概述 Markdown","tags":["主题"]}。按项目和事项记录成果、验证、限制和可接续工作。保留关键事项的会话 ID、发生时段和产物线索。区分用户请求、会话结论、工具证据与提交说明。证据不足或矛盾时标为待核对。'
 const blankState = (): ActivityState => ({ settings: structuredClone(DEFAULT_ACTIVITY_SETTINGS), sources: [], repositories: [], cursors: {}, traceFiles: {} })
 
 interface ActivityDependencies {
@@ -338,6 +338,19 @@ export class ActivityService {
       { dedupeKey: 'activity-summary:' + target, target, afterRunning: true })
   }
 
+  async readSession(reference: ActivitySessionReference, date: string, topics: readonly string[], allowed: (file: string) => boolean,
+    position?: SessionReadPosition, signal?: AbortSignal) {
+    const current = this.assertOpen()
+    const source = this.state.sources.find(item => item.cli === reference.cli && activityId(item.id, reference.session) === reference.sessionKey)
+    const selected = () => !!source && this.state.settings.enabled && this.state.settings.sourceIds.includes(source.id)
+      && (!source.distribution || this.state.settings.distributions.includes(source.distribution))
+    if (!source || !selected()) throw new JotError('WRITE_DENIED', '此会话的 CLI 来源未启用或不在本库的采集范围')
+    const result = await readCollectedSession(source, reference, this.state.cursors, date, topics, allowed, position, signal)
+    signal?.throwIfAborted()
+    if (current !== this.assertOpen() || !selected()) throw new JotError('CONFLICT', '笔记库或活动来源已变化，请重新查询')
+    return result
+  }
+
   summarizeDate(date: string): { count: number } {
     this.assertOpen()
     if (!this.state.settings.enabled || !this.state.settings.summary) throw new JotError('INVALID_INPUT', '请先开启 AI 活动摘要')
@@ -383,7 +396,7 @@ export class ActivityService {
     const task = await this.deps.executor.prepare('activity-summary', signal, onExecution, settings.modelId ?? undefined)
     const result = await task.mapReduce(input, summarySchema, summaryContract,
       segment => '根据下列材料提取成果及其证据，按项目和事项排列。\n\n' + segment,
-      values => '合并同项目同事项，使用有证据的较新状态，保留较早的成果、量化范围、来源和遗留问题。\n' + JSON.stringify(values))
+      values => '合并同项目同事项，沿会话 ID 和时间核对先后。保留仍成立的早期成果、量化范围、核对线索和待接续事项。\n' + JSON.stringify(values))
     signal.throwIfAborted()
     const written = await this.deps.mutate(async () => {
       signal.throwIfAborted()

@@ -79,7 +79,7 @@ export async function startProtocolLlm(protocol: Exclude<ModelProtocol, 'openai-
         requests.push(request); wireRequests.push({ url: req.url!, headers: req.headers, body })
         const reply = await responder(request, index)
         if (res.destroyed) return
-        if (typeof reply === 'object' && 'status' in reply) res.writeHead(reply.status, { 'content-type': 'application/json' }).end(reply.body)
+        if (typeof reply === 'object' && 'status' in reply) res.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers }).end(reply.body)
         else respond(res, protocol, body, reply, index)
       } catch { if (!res.destroyed) res.writeHead(500).end('fixture error') }
     })

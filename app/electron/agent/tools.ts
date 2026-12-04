@@ -2,6 +2,7 @@ import type { ReadRange } from './read-page'
 import type { ToolCall } from '@shared/assistant'
 import type { AppOperations } from '../operations/service'
 import { APP_ACTIONS, operationHelp, runOperation } from './operations'
+import type { OperationContext } from './operation-base'
 import { ToolInputError, toolFailure } from './tool-errors'
 import type { CapabilitySkill, CapabilityTool } from '@shared/capabilities'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
@@ -44,8 +45,11 @@ interface Output { output: string; summary: string; ok?: boolean }
 type ToolSkill = Pick<CapabilitySkill, 'id' | 'name' | 'title' | 'body'>
 interface SkillAccess { skills: ToolSkill[]; read: (skill: ToolSkill, relative: string) => Promise<string> }
 
-export function createTools(pi: ToolFactory, index: IndexService, hooks: ToolHooks, files?: AgentFiles, skillAccess?: SkillAccess, operations?: { app: AppOperations; conversationId: string }): ToolDefinition[] {
+export function createTools(pi: ToolFactory, index: IndexService, hooks: ToolHooks, files?: AgentFiles, skillAccess?: SkillAccess, operations?: {
+  app: AppOperations; conversationId: string; workReport?: OperationContext['workReport']
+}): ToolDefinition[] {
   const disk = () => { if (!files) throw new Error('文件服务未连接'); return files }
+  const observedSessions = new Map<string, Set<string>>()
   const matchingSkills = (name: string) => {
     const exact = skillAccess?.skills.find(skill => skill.id === name)
     return exact ? [exact] : skillAccess?.skills.filter(skill => skill.name === name) ?? []
@@ -137,7 +141,15 @@ export function createTools(pi: ToolFactory, index: IndexService, hooks: ToolHoo
       title: (args: { operation: string }) => APP_ACTIONS.find(action => action.name === args.operation)?.title ?? '执行应用操作 · ' + args.operation,
       run: async (a: { operation: string; args: Record<string, unknown> }, confirm: ConfirmFiles, signal?: AbortSignal) => {
         if (!operations) throw new Error('软件操作服务未连接')
-        const result = await runOperation(a.operation, a.args, { ...operations, files: disk(), scope: hooks.scope(), confirm, signal })
+        const result = await runOperation(a.operation, a.args, {
+          ...operations, files: disk(), scope: hooks.scope(), confirm, signal,
+          readSession: (activityPath, sessionKey) => observedSessions.get(activityPath)?.has(sessionKey) === true,
+          registerSession: (activityPath, sessionKey) => {
+            const keys = observedSessions.get(activityPath) ?? new Set<string>()
+            keys.add(sessionKey)
+            observedSessions.set(activityPath, keys)
+          },
+        })
         const cancelled = !!(result && typeof result === 'object' && 'cancelled' in result && result.cancelled)
         const failed = result && typeof result === 'object' && (
           'failed' in result && Array.isArray(result.failed) && result.failed.length > 0
@@ -291,7 +303,7 @@ export function createTools(pi: ToolFactory, index: IndexService, hooks: ToolHoo
       if (matches.length > 1) throw new Error('技能名称重复，请指定完整标识：' + matches.map(skill => skill.id).join('、'))
       const skill = matches[0]
       if (!skill || !skillAccess) throw new Error('没有这个可用技能：' + a.name)
-      if (a.path === undefined || a.path === 'SKILL.md') return { output: skill.body, summary: '已加载' }
+      if (a.path === undefined || a.path === '' || a.path === 'SKILL.md') return { output: skill.body, summary: '已加载' }
       try {
         return { output: await skillAccess.read(skill, a.path), summary: '已读取资源' }
       } catch (error) {

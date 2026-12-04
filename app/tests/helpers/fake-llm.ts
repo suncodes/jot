@@ -14,7 +14,8 @@ export interface FakeChatRequest {
 }
 
 /** 一次回复：纯文本，或一个工具调用 */
-export type FakeReply = string | { toolCall: { name: string; arguments: Record<string, unknown> | string }; content?: string } | { status: number; body: string }
+export type FakeReply = string | { toolCall: { name: string; arguments: Record<string, unknown> | string }; content?: string }
+  | { status: number; body: string; headers?: http.OutgoingHttpHeaders }
 
 export type FakeResponder = (req: FakeChatRequest, index: number) => FakeReply | Promise<FakeReply>
 
@@ -49,7 +50,7 @@ export async function startFakeLlm(initial: FakeResponder = () => '好'): Promis
       if (res.destroyed) return
 
       if (typeof reply === 'object' && 'status' in reply) {
-        res.writeHead(reply.status, { 'content-type': 'application/json' }).end(reply.body)
+        res.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers }).end(reply.body)
         return
       }
       const id = `fake-${requests.length}`

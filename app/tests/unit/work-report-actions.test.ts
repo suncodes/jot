@@ -48,11 +48,11 @@ afterEach(async () => {
 })
 
 describe('W4 工作报告配置与材料计划', () => {
-  it('未安装时公开查询为空且不产生配置或内容；不能省略来源自动选入口', async () => {
+  it('未安装时公开查询为空，省略来源不会创建配置或内容', async () => {
     expect(await invoke('work_reports.profiles')).toEqual({ profiles: [], issues: [] })
     expect(fs.existsSync(app.file('.jot/app-extensions.json'))).toBe(false)
     expect(await app.core.vault.listFiles()).toEqual([])
-    await expect(invoke('work_reports.prepare', { request: { kind: 'daily' } })).rejects.toThrow('source')
+    await expect(invoke('work_reports.prepare', { request: { kind: 'daily' } })).rejects.toThrow('可用工作日记入口')
     await expect(invoke('work_reports.prepare', { source: profileSource, request: { kind: 'daily' } })).rejects.toThrow('入口不存在')
   })
 
@@ -68,6 +68,7 @@ describe('W4 工作报告配置与材料计划', () => {
     const prepared = await invoke<WorkReportPlan>('work_reports.prepare', { source: profileSource, request: { kind: 'daily' } })
     expect(prepared.days[0]!.draftPath).toBe('content/研发/工作/草稿/2026年/11月/2、日报/24日.md')
     expect(prepared.request).toEqual({ kind: 'daily', date: '2026-11-24' })
+    expect(await invoke('work_reports.prepare', { request: { kind: 'daily' } })).toEqual(prepared)
     expect(fs.existsSync(app.file(paths().root!))).toBe(false)
   })
 
@@ -126,7 +127,9 @@ describe('W4 工作报告配置与材料计划', () => {
       { source: explicit(), request: { kind: 'unknown' } },
       { source: explicit(), request: { kind: 'daily' }, path: 'content/任意.md' },
     ]) await expect(invoke('work_reports.prepare', invalid)).rejects.toThrow()
-    expect(operationHelp('work_reports')).toHaveLength(4)
+    expect(operationHelp('work_reports').map(action => 'name' in action ? action.name : '')).toEqual([
+      'work_reports.profiles', 'work_reports.prepare', 'work_reports.activity', 'work_reports.session', 'work_reports.continuity', 'work_reports.write',
+    ])
   })
 
   it('按指定日期读活动摘要与新增证据，遵守限定材料并可续读', async () => {
@@ -155,9 +158,122 @@ describe('W4 工作报告配置与材料计划', () => {
     expect(await invoke<Material>('work_reports.activity', { date })).toEqual({ date, text: '', nextRead: null })
     await expect(invoke('work_reports.activity', { date: '2026-02-30' })).rejects.toThrow()
   })
+
+  it('按主题选取摘要和已登记会话，从原始文件中按本地日期核对，并遵守读取范围', async () => {
+    const cliHome = path.join(app.tmp.dir, 'cli'), session = 'fixture-report-session', date = '2026-11-24'
+    const dir = path.join(cliHome, '.codex/sessions/2026/11/24')
+    const file = path.join(dir, 'rollout-report.jsonl'), unrelated = path.join(dir, 'rollout-unrelated.jsonl')
+    const at = (hour: number, minute = 0) => new Date(2026, 10, 24, hour, minute).toISOString()
+    const result = (timestamp: string, last_agent_message: string) => ({ type: 'event_msg', timestamp, payload: { type: 'task_complete', last_agent_message } })
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(file, [
+      { type: 'session_meta', timestamp: at(8), payload: { id: session, cwd: app.root } },
+      { type: 'event_msg', timestamp: at(8, 1), payload: { type: 'user_message', message: '验证北辰接口的真实流程' } },
+      ...Array.from({ length: 14 }, (_, index) => result(at(8, 2 + index), `北辰接口第 ${index + 1} 组验证通过，真实原文细节 ${index + 1}。\napi_key=fixture-sensitive-value-${index}`)),
+      result(new Date(2026, 10, 25, 0, 1).toISOString(), '北辰接口跨日范围外的证明'),
+    ].map(item => JSON.stringify(item)).join('\n') + '\n', 'utf8')
+    fs.writeFileSync(unrelated, [
+      { type: 'session_meta', timestamp: at(9), payload: { id: 'unrelated', cwd: app.root } },
+      result(at(9, 1), '橘树项目完成无关发布'),
+    ].map(item => JSON.stringify(item)).join('\n') + '\n', 'utf8')
+    const isolated = await testApp(undefined, { home: cliHome, env: {}, wsl: false })
+    try {
+      isolated.clock('2026-11-24T12:00:00+08:00')
+      const { sources } = await isolated.core.activity.refresh()
+      const codex = sources.find(item => item.cli === 'Codex')!
+      await isolated.core.activity.set({ enabled: true, git: false, sourceIds: [codex.id] })
+      await isolated.core.activity.run()
+      fs.appendFileSync(file, JSON.stringify(result(at(11), '北辰接口尚未采集的成果')) + '\n', 'utf8')
+      const activityFile = activityPath(date), key = activityId(codex.id, session)
+      const doc = await isolated.core.vault.read({ path: activityFile })
+      await writeActivitySummary(isolated.core.vault, doc, '## 北辰接口\n\n完成入口联调。\n\n## 橘树项目\n\n完成无关发布。', [], 'fixture')
+      await isolated.core.syncIndex()
+      const work = isolated.core.workReports
+      const topics = ['北辰']
+      const materials = await work.activity(date, {}, topics, () => true)
+      expect(materials.text).toContain('完成入口联调')
+      expect(materials.text).toContain(key)
+      expect(materials.sessions).toEqual([{ activityPath: activityFile, sessionKey: key }])
+      expect(materials.text).not.toMatch(/橘树|无关发布|fixture-sensitive-value/)
+      const first = await work.session(activityFile, key, topics, () => true)
+      expect(first.items[0]).toMatchObject({ type: 'request', text: expect.stringContaining('真实流程') })
+      expect(first.items.some(item => item.text.includes('真实原文细节 1'))).toBe(true)
+      expect(first.nextRead).not.toBeNull()
+      const rest = await work.session(activityFile, key, topics, () => true, first.nextRead!.position)
+      expect(rest.items.some(item => item.text.includes('真实原文细节 14'))).toBe(true)
+      expect(JSON.stringify([first.items, rest.items])).not.toMatch(/fixture-sensitive-value|跨日范围外|尚未采集|橘树/)
+      expect(rest.nextRead).toBeNull()
+      await expect(work.session(activityFile, key, topics, p => p === activityFile)).rejects.toThrow('限定材料')
+      await expect(work.session(activityFile, activityId('forged'), topics, () => true)).rejects.toThrow('没有该 CLI 会话')
+      const seen = new Set<string>()
+      const sessionContext = { ...context, app: isolated.core.operations,
+        files: new AgentFiles({ vault: isolated.core.vault, index: isolated.core.index, operations: () => isolated.core.operations,
+          mutate: run => isolated.core.mutate(run), changed: () => isolated.core.idle(), moved: () => {}, trashed: () => {} }),
+        readSession: (_path: string, sessionKey: string) => seen.has(sessionKey), registerSession: (_path: string, sessionKey: string) => { seen.add(sessionKey) },
+      }
+      const input = { activityPath: activityFile, sessionKey: key, topics }
+      await expect(runOperation('work_reports.session', input, sessionContext)).rejects.toThrow('本轮返回')
+      await runOperation('work_reports.activity', { date, topics }, sessionContext)
+      await expect(runOperation('work_reports.session', input, sessionContext)).resolves.toMatchObject({ session })
+      await isolated.core.activity.set({ sourceIds: [] })
+      await expect(work.session(activityFile, key, topics, () => true)).rejects.toThrow('未启用')
+    } finally { await isolated.close() }
+  })
 })
 
 describe('W4 正式报告保存边界', () => {
+  it('顺延记录只随匹配的正文可见；失败重试保留旧记录，普通日报只读取已登记的顺延', async () => {
+    const source = explicit(), yesterday = '2026-11-23', date = '2026-11-24'
+    const plan = await invoke<WorkReportPlan>('work_reports.prepare', { source, request: { kind: 'daily', date } })
+    expect(plan.previousDay?.reportPath).toContain('2026-11-23.md')
+    const request = { kind: 'daily', date: yesterday }
+    const coverage = { covered: ['已完成甲'], deferred: [{ result: '乙已完成基线核对', next: '对乙做样本回归' }] }
+    expect(await invoke('work_reports.write', { source, request, body: '昨天的日报', coverage })).toMatchObject({ failed: [] })
+    const update = vi.spyOn(app.core.vault, 'saveCurrentBody').mockRejectedValueOnce(new Error('虚构占用'))
+    expect(await invoke('work_reports.write', { source, request, body: '不可见的新日报', coverage: { covered: ['未就绪'], deferred: [] } })).toMatchObject({ updated: [] })
+    update.mockRestore()
+    expect(await invoke('work_reports.continuity', { source, date })).toEqual({ current: null, previous: { path: plan.previousDay!.reportPath, deferred: coverage.deferred } })
+    expect(await invoke('work_reports.continuity', { source, date, includePrevious: true })).toMatchObject({ previous: { ...coverage, savedAt: expect.any(String) } })
+    context.scope = { materials: [{ kind: 'file', value: plan.days[0]!.draftPath }] }
+    expect(await invoke('work_reports.continuity', { source, date, includePrevious: true })).toEqual({ current: null, previous: null })
+    context.scope = {}
+    app.write(plan.previousDay!.reportPath, '用户已修改正文')
+    expect(await invoke('work_reports.continuity', { source, date, includePrevious: true })).toEqual({ current: null, previous: null })
+  })
+
+  it('整篇日报须核对对应日期，只有明确跨日时读取前一天，用户要求的顺延必须随正文保存', async () => {
+    const source = explicit(), date = '2026-11-24', previous = '2026-11-23'
+    const request = { kind: 'daily', date }, body = '# 日报', coverage = { covered: ['验证接口'], deferred: [] }
+    const report = { includePrevious: false, verifySessions: false, deferRequested: false, readDates: new Set<string>() }
+    context.workReport = report
+    await invoke('work_reports.prepare', { source, request })
+    await expect(invoke('work_reports.activity', { date: previous })).rejects.toThrow('取材范围')
+    await expect(invoke('work_reports.write', { source, request, body, coverage })).rejects.toThrow('目标日')
+    await invoke('work_reports.activity', { date })
+    report.includePrevious = true
+    await expect(invoke('work_reports.write', { source, request, body, coverage })).rejects.toThrow('前一日')
+    await invoke('work_reports.activity', { date: previous })
+    report.deferRequested = true
+    await expect(invoke('work_reports.write', { source, request, body })).rejects.toThrow('coverage.deferred')
+    await expect(invoke('work_reports.write', { source, request, body, coverage: {
+      ...coverage, deferred: [{ result: '对比已初测', next: '复核独立样本' }],
+    } })).resolves.toMatchObject({ failed: [] })
+  })
+
+  it.each([false, true])('跨日修订保留项目和成果，注明日期=%s', async showActivityDates => {
+    const source = explicit(), request = { kind: 'daily', date: '2026-11-24' }
+    context.workReport = { includePrevious: true, verifySessions: false, deferRequested: false, showActivityDates, readDates: new Set() }
+    const plan = await invoke<WorkReportPlan>('work_reports.prepare', { source, request })
+    const body = [
+      '# 工作日报', '## 今日进展', '### 昨晚加班', '- 【2026-11-23 加班补报】星桥识别完成首轮微调。',
+      '- **【今日进展】星桥识别** 完成联调。', '### 工作进展', '- 【北辰接口】完成验证（昨晚加班推进），保留报告（覆盖 31 页）。', '## 明日计划', '- 【11 月 25 日】样本复核。',
+    ].join('\n')
+    await expect(invoke('work_reports.write', { source, request, body })).resolves.toMatchObject({ failed: [] })
+    expect((await app.core.vault.read({ path: plan.path })).body).toBe(showActivityDates ? body : [
+      '# 工作日报', '## 今日进展', '- 星桥识别完成首轮微调。',
+      '- **星桥识别** 完成联调。', '### 工作进展', '- 【北辰接口】完成验证，保留报告（覆盖 31 页）。', '## 明日计划', '- 【11 月 25 日】样本复核。',
+    ].join('\n'))
+  })
   it.each(['daily', 'weekly', 'monthly', 'okr'] as const)('%s只覆盖计算出的正式目标，保留属性与草稿，不触发普通覆盖确认', async kind => {
     const source = explicit({ root: 'content/工作(研发)#资料' })
     const target = await invoke<WorkReportPlan>('work_reports.prepare', { source, request: { kind } })
@@ -233,6 +349,30 @@ describe('W4 正式报告保存边界', () => {
 })
 
 describe('W4 通用助手实际工具流程', () => {
+  it.each([
+    ['沿用昨天的日报格式，今天不是加班情况。请写今天的日报。', false],
+    ['昨晚加班，请把结果补进今天的日报。', true],
+    ['没有加班，请把昨天漏报的工作补进今天的日报。', true],
+  ])('按用户用语决定是否可读取前一天：%s', async (text, includePrevious) => {
+    await install(true); await configure()
+    usesModel = true
+    await app.core.settings.set({ ...modelSettings({ contextWindow: 65536 }, app.core.settings.get()) })
+    const source = profileSource, request = { kind: 'daily', date: '2026-11-24' }
+    app.fake.setResponder(agentScript([
+      () => ({ toolCall: { name: 'app_manage', arguments: { operation: 'work_reports.prepare', args: { source, request } } } }),
+      () => ({ toolCall: { name: 'app_manage', arguments: { operation: 'work_reports.activity', args: { date: '2026-11-23' } } } }),
+      () => '已核对取材范围。',
+    ]))
+    const id = app.core.agent.create().conversationId
+    const { runId } = await app.call('agent:send', { conversationId: id, text,
+      context: { agentId: 'default', skillIds: [], strict: false, references: [] } })
+    await app.core.agent.wait(runId)
+    const reply = app.core.agent.get(id).messages.at(-1)!
+    expect(reply.error).toBeUndefined()
+    expect(reply.toolCalls).toHaveLength(2)
+    expect(reply.toolCalls?.map(call => call.ok)).toEqual([true, includePrevious])
+  })
+
   it.each(['daily', 'weekly', 'monthly', 'okr'] as const)('%s加载规则、读取当前材料并直接保存，严格范围不阻止明确报告输出', async kind => {
     await install(true); await configure()
     usesModel = true
