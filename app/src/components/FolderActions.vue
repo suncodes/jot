@@ -10,6 +10,7 @@ import { prepareContentAction } from '@/utils/pendingEdits'
 import { canManageFolder, folderArea, type MenuAction } from '@/utils/objectActions'
 import { useTabsStore } from '@/stores/tabs'
 import { useLibraryPinsStore } from '@/stores/pins'
+import { useLibraryStore } from '@/stores/library'
 import { useToastsStore } from '@/stores/toasts'
 import { t } from '@/strings'
 const { path, createOnly = false, label = '' } = defineProps<{ path: string; createOnly?: boolean; label?: string }>()
@@ -17,6 +18,7 @@ const menu = ref<InstanceType<typeof ObjectMenu> | null>(null)
 const tabs = useTabsStore()
 const toasts = useToastsStore()
 const pins = useLibraryPinsStore()
+const library = useLibraryStore()
 const mode = ref('')
 const value = ref('')
 const folders = ref<string[]>([])
@@ -29,6 +31,10 @@ const actions = computed<MenuAction[]>(() => {
   if (folderArea(path)) list.push({ id: 'folder', label: t.actions.newFolder, testId: 'menu-folder' })
   if (!createOnly && canManageFolder(path)) list.push({ id: 'rename', label: t.actions.rename, separated: true }, { id: 'move', label: t.actions.move })
   if (!createOnly && path.startsWith('content/')) list.push({ id: 'pin', label: pins.isPinned(path) ? t.pins.remove : t.pins.add })
+  if (!createOnly && path.startsWith('content/')) list.push(
+    { id: 'focus', label: '聚焦此目录', disabled: library.focusedPath === path },
+    { id: 'branch', label: library.branchExpanded(path) ? t.directory.collapseBranch(path.split('/').pop()!) : t.directory.expandBranch(path.split('/').pop()!), disabled: !library.directories[path]?.length && !library.files[path]?.length },
+  )
   if (!createOnly) list.push({ id: 'copy', label: t.actions.copyPath })
   if (!createOnly && canManageFolder(path)) list.push({ id: 'delete', label: t.actions.trash, danger: true, separated: true })
   return list.map((a) => ({ ...a, testId: a.testId ?? 'folder-' + a.id }))
@@ -39,6 +45,8 @@ async function prepare(): Promise<void> {
 const title = computed(() => ({ note: t.actions.newNote, folder: t.actions.newFolder, rename: t.actions.rename, move: t.actions.move, delete: t.actions.trash })[mode.value as 'note'])
 async function choose(action: string): Promise<void> {
   try {
+    if (action === 'focus') { library.focusDirectory(path); return }
+    if (action === 'branch') { library.toggleBranch(path); return }
     if (action === 'pin') { await pins.set(path, 'folder', !pins.isPinned(path)); return }
     if (action === 'copy') { await navigator.clipboard.writeText(path); toasts.info(t.actions.copied); return }
     value.value = action === 'rename' ? path.split('/').pop()! : action === 'move' ? path.split('/').slice(0, -1).join('/') : ''
@@ -71,7 +79,14 @@ async function submit(): Promise<void> {
   try {
     await prepareContentAction()
     const currentPath = path
-    if (mode.value === 'folder') await call('vault:createFolder', { parent: currentPath, name: value.value.trim() })
+    if (mode.value === 'folder') {
+      const created = await call('vault:createFolder', { parent: currentPath, name: value.value.trim() })
+      if (created.path.startsWith('content/')) {
+        await library.refresh()
+        library.revealDirectory(created.path)
+        library.directoryToReveal = created.path
+      }
+    }
     else if (mode.value === 'rename' || mode.value === 'move') {
       const result = await call('folder:move', {
         path: currentPath,
@@ -96,7 +111,7 @@ defineExpose({ open: (event: MouseEvent) => menu.value?.open(event) })
   <ObjectMenu ref="menu" :actions :prepare="createOnly ? undefined : prepare" :label="label || (createOnly ? t.actions.create : t.actions.more)" :icon="createOnly ? 'plus' : 'more'" :trigger-id="createOnly ? 'tree-new' : 'folder-more'" menu-id="tree-menu" @select="choose" />
   <AppDialog v-if="mode" :title :busy :compact="mode === 'rename' || mode === 'folder'" @close="mode = ''">
     <form @submit.prevent="submit">
-      <p class="small muted selectable">{{ path }}</p>
+      <p class="small muted selectable" data-testid="folder-action-path">{{ mode === 'folder' ? '创建于：' : '' }}{{ path }}</p>
       <label v-if="mode === 'folder' || mode === 'rename'" class="dialog-field">
         {{ t.actions.name }}
         <input v-model="value" class="dialog-input" type="text" maxlength="80" autofocus data-select-on-open data-testid="folder-name" />

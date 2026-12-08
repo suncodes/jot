@@ -193,6 +193,15 @@ describe('搜索', () => {
     expect(index.quickOpen('').length).toBe(5)
     expect(index.quickOpen('不存在的名字')).toEqual([])
   })
+
+  it('快速打开组合匹配目录和文件名，通配符按字面量匹配', () => {
+    index.upsert(input('content/项目 A/登录.md', '登录说明'))
+    index.upsert(input('content/项目 B/登录.md', '登录说明'))
+    index.upsert(input('content/项目 A/进度100%.md', '进度'))
+    expect(index.quickOpen('项目 A 登录').map(doc => doc.path)).toEqual(['content/项目 A/登录.md'])
+    expect(index.quickOpen('项目 A 100%').map(doc => doc.path)).toEqual(['content/项目 A/进度100%.md'])
+    expect(index.quickOpen('项目 A 不存在')).toEqual([])
+  })
 })
 
 describe('摘要片段', () => {

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 
 const appRoot = path.resolve(import.meta.dirname, '..')
 const workspace = path.dirname(appRoot)
-if (/^c:/i.test(workspace)) throw new Error('Chrome 测试需在非 C 盘工作区运行')
+if (fs.statSync(workspace).dev === fs.statSync('C:/').dev) throw new Error('Chrome 测试需在非 C 盘工作区运行')
 const temporaryRoot = path.join(workspace, 'tmp/tests')
 fs.mkdirSync(temporaryRoot, { recursive: true })
 const runRoot = fs.mkdtempSync(path.join(temporaryRoot, 'chrome-run-'))

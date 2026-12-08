@@ -52,6 +52,7 @@ watchEffect(() => {
 onBeforeUnmount(() => editorContext.clear(contextOwner))
 
 const dirty = computed(() => !!doc.value && text.value !== doc.value.body)
+watch([editing, dirty], ([isEditing, isDirty]) => { if (isEditing || isDirty) tabs.keep(props.tab.key) })
 const isMarkdown = computed(() => /\.(md|markdown)$/i.test(props.tab.path))
 const html = computed(() => (doc.value && isMarkdown.value ? renderMarkdown(text.value) : ''))
 const hasProperties = computed(() => !!doc.value && (!props.embedded || props.properties) && isMarkdown.value && doc.value.editable && !props.readOnly)

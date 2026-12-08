@@ -48,7 +48,7 @@ async function restore(item: TrashItem): Promise<void> {
       toasts.info(t.actions.restoredFolder)
     } else {
       const doc = await call('doc:restore', { trashId: item.trashId })
-      toasts.info(t.actions.restored, { label: t.actions.open, run: () => tabs.open(doc.path, { newTab: true }) })
+      toasts.info(t.actions.restored, { label: t.actions.open, run: async () => { await tabs.open(doc.path, { newTab: true }) } })
     }
     await load()
   } catch (e) { toasts.error((e as Error).message) }

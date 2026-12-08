@@ -91,6 +91,18 @@ describe('任务队列', () => {
     expect(job(id)).toMatchObject({ state: 'queued', attempts: 1 })
   })
 
+  it('活动摘要结构错误直接失败，不重复提交同一份材料', async () => {
+    let calls = 0
+    queue.register('activity-summary', async () => {
+      calls++
+      throw new JotError('LLM_BAD_OUTPUT', 'summary 超出长度限制')
+    })
+    const id = queue.enqueue('activity-summary', {})
+    await queue.drain()
+    expect(calls).toBe(1)
+    expect(job(id)).toMatchObject({ state: 'failed', attempts: 1, error: 'summary 超出长度限制' })
+  })
+
   it('模型不可用不算失败：进入等待，隔一阵再试，唤醒后立刻重试', async () => {
     let available = false
     queue.register('classify', async () => {

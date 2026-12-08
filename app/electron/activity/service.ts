@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { z } from 'zod'
 import { DEFAULT_ACTIVITY_SETTINGS, type ActivitySettings, type ActivityStatus, type ActivityTraceStatus } from '@shared/activity'
 import { JotError } from '@shared/result'
 import type { AiExecution } from '@shared/types'
@@ -14,14 +13,13 @@ import { activityDocuments, activityMaterial, activityPath, canWriteActivitySumm
 import { activityGit, collectRepository, discoverRepository, gitWorktreeKey } from './git'
 import { collectSessions, readCollectedSession, type SessionReadPosition } from './sessions'
 import { discoverSources, listDistributions, type ActivityDiscoveryOptions } from './sources'
+import { summarizeActivity } from './summary'
 import { activityError, activityId, environmentPath } from './system'
 import { ActivityTrace } from './trace'
 import type { ActivityEvent, ActivityRepository, ActivitySessionReference, ActivitySource, ActivityState } from './types'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 const SECOND = 1000
-const summarySchema = z.object({ summary: z.string().trim().min(1).max(6000), tags: z.array(z.string().trim().min(1).max(40)).max(12) })
-const summaryContract = '返回 JSON 对象 {"summary":"活动概述 Markdown","tags":["主题"]}。按项目和事项记录成果、验证、限制和可接续工作。保留关键事项的会话 ID、发生时段和产物线索。区分用户请求、会话结论、工具证据与提交说明。证据不足或矛盾时标为待核对。'
 const blankState = (): ActivityState => ({ settings: structuredClone(DEFAULT_ACTIVITY_SETTINGS), sources: [], repositories: [], cursors: {}, traceFiles: {} })
 
 interface ActivityDependencies {
@@ -392,11 +390,8 @@ export class ActivityService {
         remaining -= diff.length
       }
     }
-    if (material.previous) input = '上一版活动摘要\n' + material.previous + '\n\n新增活动证据\n' + input
     const task = await this.deps.executor.prepare('activity-summary', signal, onExecution, settings.modelId ?? undefined)
-    const result = await task.mapReduce(input, summarySchema, summaryContract,
-      segment => '根据下列材料提取成果及其证据，按项目和事项排列。\n\n' + segment,
-      values => '合并同项目同事项，沿会话 ID 和时间核对先后。保留仍成立的早期成果、量化范围、核对线索和待接续事项。\n' + JSON.stringify(values))
+    const result = await summarizeActivity(task, input, material.previous)
     signal.throwIfAborted()
     const written = await this.deps.mutate(async () => {
       signal.throwIfAborted()
@@ -410,8 +405,11 @@ export class ActivityService {
       signal.throwIfAborted()
       const coverage = result.coverage
       const note = coverage.processed < coverage.total ? '\n\n已处理 ' + coverage.processed + ' / ' + coverage.total + ' 字符。' : ''
+      const previousThrough = document.properties?.activity_summary_through
+      const through = coverage.processed === coverage.total ? material.through
+        : material.previous && typeof previousThrough === 'string' ? previousThrough : undefined
       await writeActivitySummary(this.deps.vault, current, result.value.summary + note, result.value.tags,
-        [task.execution.modelUse?.channelName, task.execution.model].filter(Boolean).join(' / '), coverage.processed === coverage.total ? material.through : undefined)
+        [task.execution.modelUse?.channelName, task.execution.model].filter(Boolean).join(' / '), through)
       return true
     })
     return written ? '活动摘要已保存' : edited

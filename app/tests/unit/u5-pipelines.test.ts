@@ -96,6 +96,14 @@ describe('U5 四类业务AI统一执行', () => {
     expect(coverageNote({ processed: huge.processed, total: 1_500_000, unit: 'characters', segmented: true })).toContain('其余未纳入分析')
   })
 
+  it('可按任务指定更小的材料分段上限', async () => {
+    await model('auto', 16384)
+    const task = await app.core.executor.prepare('summarize-file')
+    const split = task.split('短材料'.repeat(40), part => part, '{}', 30)
+    expect(split.parts.every(part => part.length <= 30)).toBe(true)
+    expect(split.parts.join('')).toBe('短材料'.repeat(40))
+  })
+
   it('超过4000字的整理材料尾部参与建议，不自动写属性或归档', async () => {
     await model('auto', 16384)
     const file = 'inbox/2026/11/整理.md'

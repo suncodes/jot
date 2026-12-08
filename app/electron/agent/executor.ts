@@ -1,4 +1,4 @@
-import type { ZodType } from 'zod'
+import type { ZodError, ZodType } from 'zod'
 import type { AgentSession } from '@earendil-works/pi-coding-agent'
 import type { AiExecution } from '@shared/types'
 import type { AiTaskKind } from '@shared/ai-tasks'
@@ -38,14 +38,17 @@ export class AiTask {
   fits(input: string, contract: string, capacity = 1): boolean {
     return estimateInputTokens([{ role: 'user', content: input }]) <= this.inputRoom(contract) * capacity
   }
-  async run<T>(input: string, schema: ZodType<T>, contract: string): Promise<T> {
+  async run<T>(input: string, schema: ZodType<T>, contract: string,
+    repairPrompt?: (issues: ZodError['issues']) => string | undefined): Promise<T> {
     this.check()
     if (++this.requests > TASK_LIMITS.requests) throw new JotError('LLM_CONTEXT_LIMIT', '本次任务已达到分段请求上限，请缩小材料范围后重试。')
     const session = await this.executor.session({ ...this.options, systemPrompt: this.options.systemPrompt + '\n\n返回格式（程序校验）：\n' + contract })
     try {
       let problem = ''
+      let repair: string | undefined
       for (let attempt = 0; attempt < 2; attempt++) {
-        await this.executor.prompt(session, attempt ? '上一份输出未通过结构校验：' + problem + '。仅修正输出结构，返回JSON对象。' : input, this.signal)
+        const prompt = attempt ? repair ?? '上一份输出未通过结构校验：' + problem + '。仅修正输出结构，返回JSON对象。' : input
+        await this.executor.prompt(session, prompt, this.signal)
         const last = session.messages.findLast(message => message.role === 'assistant')
         if (last?.role !== 'assistant' || last.stopReason === 'error') {
           const message = last?.role === 'assistant' ? last.errorMessage ?? '模型接口出错' : '模型未返回回答'
@@ -58,6 +61,10 @@ export class AiTask {
           const parsed = schema.safeParse(extractJson(session.getLastAssistantText() ?? ''))
           if (parsed.success) return parsed.data
           problem = parsed.error.issues.map(issue => issue.path.join('.') + '：' + issue.message).join('；')
+          const outputTooLong = parsed.error.issues.some(issue => issue.code === 'too_big')
+          repair = repairPrompt?.(parsed.error.issues) ?? (outputTooLong
+            ? '上一份输出未通过结构校验：' + problem + '。缩减超限字段以符合限制，只返回完整 JSON 对象。'
+            : undefined)
         } catch (error) { problem = (error as Error).message }
       }
       throw new JotError('LLM_BAD_OUTPUT', '模型两次返回的结构均不符合要求：' + problem)
@@ -65,11 +72,11 @@ export class AiTask {
   }
 
   /** 保留原文顺序和空白，超上限返回实际覆盖点。 */
-  split(text: string, input: (part: string, offset: number) => string, contract: string): { parts: string[]; processed: number } {
+  split(text: string, input: (part: string, offset: number) => string, contract: string, maxPartChars = Number.POSITIVE_INFINITY): { parts: string[]; processed: number } {
     const parts: string[] = []
     let processed = 0
     while (processed < text.length && parts.length < TASK_LIMITS.segments) {
-      let low = 0, high = Math.min(text.length - processed, Math.max(0, this.inputRoom(contract) * 3))
+      let low = 0, high = Math.min(text.length - processed, Math.max(0, this.inputRoom(contract) * 3), maxPartChars)
       while (low < high) {
         const mid = Math.ceil((low + high) / 2)
         if (this.fits(input(text.slice(processed, processed + mid), processed), contract)) low = mid

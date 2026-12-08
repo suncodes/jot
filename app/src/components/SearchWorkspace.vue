@@ -233,6 +233,7 @@ defineExpose({ open })
         class="ghost hit" :class="{ active: item.index !== undefined ? item.index === current : item.path === tabs.activePath }"
         :data-testid="scope === group.scope ? 'search-hit' : undefined" :data-path="item.path" :data-match="item.index"
         @click="openResult(item, $event.ctrlKey || $event.metaKey)" @auxclick.middle="openResult(item, true)"
+        @dblclick="openResult(item, true)"
       >
         <span class="title"><span class="name">{{ item.title }}</span><span v-if="item.ai" class="ai-badge">{{ t.editor.aiGenerated }}</span><span v-if="item.missing" class="missing small" data-testid="hit-source-missing">{{ t.archive.sourceMissing }}</span></span>
         <span class="snippet small muted"><template v-for="(p, i) in parts(item)" :key="i"><mark v-if="p.mark">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>

@@ -2,6 +2,7 @@ import { modelSettings } from '../helpers/models'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { DailyOutput } from '../../electron/pipelines/daily'
 import { deferred, testApp } from '../helpers/test-app'
 import { agentScript, isAgentRequest } from '../helpers/fake-llm'
@@ -71,6 +72,17 @@ describe('U4 共用执行器与日总结', () => {
     const again = app.fake.requests.length
     await expect(task.run('虚构材料', DailyOutput, contract)).rejects.toMatchObject({ code: 'LLM_BAD_OUTPUT' })
     expect(app.fake.requests.length - again).toBe(2)
+  })
+
+  it('结构字段超长时在纠正提示中说明长度限制', async () => {
+    const before = app.fake.requests.length
+    const output = z.object({ summary: z.string().trim().min(1).max(6) })
+    app.fake.setResponder((_req, index) => index === before
+      ? JSON.stringify({ summary: '这是一段超过限制的摘要' })
+      : JSON.stringify({ summary: '压缩后' }))
+    const task = await app.core.executor.prepare('daily')
+    expect((await task.run('虚构材料', output, '{"summary":"短摘要"}')).summary).toBe('压缩后')
+    expect(JSON.stringify(app.fake.requests.at(-1)?.messages)).toContain('缩减超限字段以符合限制')
   })
 
   it('缺失或停用技能明确失败，不请求旧引擎；修复后可重试', async () => {

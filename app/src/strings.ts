@@ -723,7 +723,7 @@ export const t = {
     diagnostics: (n: number) => `目录中有 ${n} 项需要检查`,
   },
   quickOpen: {
-    placeholder: '按名称打开文件',
+    placeholder: '搜索文件名或目录，例如：项目 A 需求',
     none: '没有匹配的文件',
   },
 

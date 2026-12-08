@@ -525,14 +525,15 @@ export class IndexService {
   /** 按名称快速查找文件：完全相同的排最前，其次是开头匹配，再按最近修改 */
   quickOpen(query: string, limit = 20): DocMeta[] {
     const q = query.trim()
+    const words = q.split(/\s+/).filter(Boolean)
     const n = Math.min(Math.max(limit, 1), 100)
     const rows = (q
       ? this.d
           .prepare(
-            `SELECT * FROM documents d WHERE d.title LIKE ? ESCAPE '\\' OR d.path LIKE ? ESCAPE '\\'
+            `SELECT * FROM documents d WHERE ${words.map(() => "(d.title LIKE ? ESCAPE '\\' OR d.path LIKE ? ESCAPE '\\')").join(' AND ')}
              ORDER BY (d.title = ? COLLATE NOCASE) DESC, (d.title LIKE ? ESCAPE '\\') DESC, d.modified DESC LIMIT ?`,
           )
-          .all(likeArg(q), likeArg(q), q, likeArg(q).slice(1), n)
+          .all(...words.flatMap(word => [likeArg(word), likeArg(word)]), q, likeArg(q).slice(1), n)
       : this.d.prepare('SELECT * FROM documents d ORDER BY d.modified DESC LIMIT ?').all(n)) as DocRow[]
     return rows.map((r) => this.toMeta(r))
   }

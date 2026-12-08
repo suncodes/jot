@@ -23,7 +23,9 @@ window.jot = {
     return () => listeners.delete(listener)
   },
 }
-const pinia = createPinia(), app = createApp(new URLSearchParams(location.search).has('shell') ? Shell : ModelForm)
+const shell = new URLSearchParams(location.search).has('shell')
+if (shell) document.getElementById('app').removeAttribute('style')
+const pinia = createPinia(), app = createApp(shell ? Shell : ModelForm)
 app.use(pinia)
 const store = useAppStore(pinia)
 await store.init()

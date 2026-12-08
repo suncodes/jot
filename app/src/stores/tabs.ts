@@ -1,9 +1,11 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { mappedPath, type PathChange } from '@shared/files'
 import { invoke } from '@/api'
 import { useAppStore } from './app'
 import { useToastsStore } from './toasts'
 import { prepareContentAction } from '@/utils/pendingEdits'
+import { fileContexts, type FileEntry } from '@/utils/fileNavigation'
 
 /** 不对应文件的特殊标签页用这种路径 */
 export const LIBRARY_TAB = 'jot://library'
@@ -24,6 +26,7 @@ export interface Tab {
   lineTick: number
   reader?: 'summary' | 'source'
   startEditing?: boolean
+  preview?: boolean
 }
 
 const titleOf = (path: string) => path.split('/').pop()!.replace(/\.(md|markdown)$/i, '')
@@ -32,12 +35,48 @@ const titleOf = (path: string) => path.split('/').pop()!.replace(/\.(md|markdown
 export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<Tab[]>([])
   const activePath = ref<string | null>(null)
+  const quickOpen = ref(false)
+  const recent = ref<FileEntry[]>([])
+  const visitOrder = ref<string[]>([])
+  const contexts = computed(() => fileContexts(tabs.value))
+  let switchOrder: string[] | null = null
+  let openSequence = 0
   /** 要展开属性面板的文件（在“待整理”里点了“修改”） */
   const editProps = ref<string | null>(null)
   const active = computed(() => tabs.value.find((t) => t.path === activePath.value) ?? null)
 
-  /** 单击：在当前标签页打开（替换）；newTab 为 true：在新标签页打开 */
-  async function open(path: string, opts: { newTab?: boolean; line?: number; title?: string; reader?: 'summary' | 'source'; startEditing?: boolean } = {}): Promise<void> {
+  function visit(path: string): void {
+    if (!switchOrder) visitOrder.value = [path, ...visitOrder.value.filter(value => value !== path)]
+    if (path.startsWith('jot://')) return
+    const tab = tabs.value.find(tab => tab.path === path)
+    if (tab) recent.value = [{ path, title: tab.title }, ...recent.value.filter(entry => entry.path !== path)].slice(0, 60)
+  }
+  watch(activePath, path => { if (path) visit(path) }, { flush: 'sync' })
+  watch(() => useAppStore().vault.path, () => {
+    openSequence++
+    tabs.value = []; activePath.value = null; recent.value = []; visitOrder.value = []
+    switchOrder = null; quickOpen.value = false
+  })
+  function keep(path: string): void {
+    const tab = tabs.value.find(tab => tab.path === path || tab.key === path)
+    if (tab) tab.preview = false
+  }
+  function endCycle(): void {
+    switchOrder = null
+    if (activePath.value) visit(activePath.value)
+  }
+  function activate(path: string): void {
+    if (!tabs.value.some(tab => tab.path === path)) return
+    endCycle()
+    useAppStore().showSettings = false
+    activePath.value = path
+  }
+
+  /** 单击复用唯一预览标签；显式新开或开始编辑后保留，不替换已有工作。 */
+  async function open(path: string, opts: { newTab?: boolean; line?: number; title?: string; reader?: 'summary' | 'source'; startEditing?: boolean } = {}): Promise<boolean> {
+    const request = ++openSequence
+    const vault = useAppStore().vault.path
+    endCycle()
     if (!path.startsWith('jot://')) {
       const resolved = await invoke('library:resolve', { path })
       if (resolved.ok && resolved.data?.kind === 'file') {
@@ -46,29 +85,34 @@ export const useTabsStore = defineStore('tabs', () => {
         opts.title = resolved.data.title
       }
     }
+    if (request !== openSequence || vault !== useAppStore().vault.path) return false
     const existing = tabs.value.find((t) => t.path === path)
     if (existing) {
       useAppStore().showSettings = false
+      if (opts.newTab || opts.startEditing) existing.preview = false
       if (opts.startEditing) existing.startEditing = true
-      existing.reader = opts.reader
-      existing.line = opts.line
-      existing.lineTick++
+      if (opts.reader !== undefined) existing.reader = opts.reader
+      if (opts.line !== undefined) { existing.line = opts.line; existing.lineTick++ }
       activePath.value = existing.path
-      return
+      visit(existing.path)
+      return true
     }
-    const replacing = !opts.newTab ? activePath.value : null
-    if (replacing && replacing !== path) {
-      try { await prepareContentAction(replacing) }
-      catch (e) { useToastsStore().error((e as Error).message); return }
-      // 保存期间用户已切换标签时，取消旧的替换请求。
-      if (activePath.value !== replacing) return
+    const preview = !opts.newTab && !opts.startEditing && !path.startsWith('jot://')
+    const replacing = preview ? tabs.value.find(tab => tab.preview) : undefined
+    if (replacing) {
+      const wasActive = activePath.value
+      try { await prepareContentAction(replacing.path) }
+      catch (e) { useToastsStore().error((e as Error).message); return false }
+      if (request !== openSequence || vault !== useAppStore().vault.path || activePath.value !== wasActive) return false
     }
     useAppStore().showSettings = false
-    const tab: Tab = { key: crypto.randomUUID(), path, title: opts.title ?? titleOf(path), line: opts.line, lineTick: 0, reader: opts.reader, startEditing: opts.startEditing }
+    const tab: Tab = { key: crypto.randomUUID(), path, title: opts.title ?? titleOf(path), line: opts.line, lineTick: 0, reader: opts.reader, startEditing: opts.startEditing, preview }
     const i = tabs.value.findIndex((t) => t.path === activePath.value)
-    if (opts.newTab || i < 0) tabs.value.splice(i + 1, 0, tab)
-    else tabs.value.splice(i, 1, tab)
+    const replaceIndex = replacing?.preview ? tabs.value.findIndex(tab => tab.key === replacing.key) : -1
+    if (replaceIndex >= 0) tabs.value.splice(replaceIndex, 1, tab)
+    else tabs.value.splice(i + 1, 0, tab)
     activePath.value = path
+    return true
   }
 
   const closing = new Set<string>()
@@ -80,6 +124,8 @@ export const useTabsStore = defineStore('tabs', () => {
       const i = tabs.value.findIndex((t) => t.path === path)
       if (i < 0) return
       tabs.value.splice(i, 1)
+      visitOrder.value = visitOrder.value.filter(value => value !== path)
+      switchOrder = null
       if (activePath.value === path) activePath.value = (tabs.value[i] ?? tabs.value[i - 1])?.path ?? null
     } catch (e) { useToastsStore().error((e as Error).message) }
     finally { closing.delete(path) }
@@ -101,14 +147,17 @@ export const useTabsStore = defineStore('tabs', () => {
       const keys = new Set(targets.map(tab => tab.key))
       const activeClosed = tabs.value.some(tab => tab.path === activePath.value && keys.has(tab.key))
       tabs.value = tabs.value.filter(tab => !keys.has(tab.key))
+      visitOrder.value = visitOrder.value.filter(path => tabs.value.some(tab => tab.path === path))
+      switchOrder = null
       if (activeClosed) activePath.value = anchor.path
     } catch (error) { useToastsStore().error((error as Error).message) }
     finally { batchClosing.value = false }
   }
   function cycle(step: 1 | -1): void {
     if (tabs.value.length < 2) return
-    const i = tabs.value.findIndex((t) => t.path === activePath.value)
-    activePath.value = tabs.value[(i + step + tabs.value.length) % tabs.value.length]!.path
+    switchOrder ??= [...new Set([...visitOrder.value, ...tabs.value.map(tab => tab.path)])].filter(path => tabs.value.some(tab => tab.path === path))
+    const index = switchOrder.indexOf(activePath.value ?? '')
+    activePath.value = switchOrder[(index + step + switchOrder.length) % switchOrder.length]!
   }
 
   function move(from: number, to: number): void {
@@ -118,8 +167,12 @@ export const useTabsStore = defineStore('tabs', () => {
 
   /** 文件改名或移动后，标签页跟着换路径 */
   function retarget(oldPath: string, newPath: string): void {
+    if (oldPath === newPath || oldPath.startsWith('jot://')) return
+    recent.value = recent.value.map(entry => entry.path === oldPath ? { path: newPath, title: titleOf(newPath) } : entry)
+    visitOrder.value = visitOrder.value.map(path => path === oldPath ? newPath : path)
+    switchOrder = null
     const tab = tabs.value.find((t) => t.path === oldPath)
-    if (!tab || oldPath === newPath || oldPath.startsWith('jot://')) return
+    if (!tab) return
     tab.path = newPath
     tab.title = titleOf(newPath)
     if (activePath.value === oldPath) activePath.value = newPath
@@ -128,7 +181,14 @@ export const useTabsStore = defineStore('tabs', () => {
   function setTitle(path: string, title: string): void {
     const tab = tabs.value.find((t) => t.path === path)
     if (tab && title) tab.title = title
+    const entry = recent.value.find(entry => entry.path === path)
+    if (entry && title) entry.title = title
   }
 
-  return { tabs, activePath, active, editProps, open, close, closeRelative, batchClosing, cycle, move, retarget, setTitle }
+  function applyMoves(changes: PathChange[]): void {
+    const paths = new Set([...tabs.value.map(tab => tab.path), ...recent.value.map(entry => entry.path)])
+    for (const path of paths) retarget(path, mappedPath(path, changes))
+  }
+
+  return { tabs, activePath, active, editProps, quickOpen, recent, contexts, open, activate, keep, close, closeRelative, batchClosing, cycle, endCycle, move, retarget, applyMoves, setTitle }
 })

@@ -5,7 +5,7 @@ import type { LibraryPin } from '@shared/files'
 import type { MenuAction } from '@/utils/objectActions'
 import { useLibraryPinsStore } from '@/stores/pins'
 import { useLibraryStore } from '@/stores/library'
-import { useTabsStore } from '@/stores/tabs'
+import { LIBRARY_TAB, useTabsStore } from '@/stores/tabs'
 import { useToastsStore } from '@/stores/toasts'
 import ObjectMenu from './ObjectMenu.vue'
 import { t } from '@/strings'
@@ -41,7 +41,7 @@ function open(pin: LibraryPin): void {
   <section v-if="entries.length" class="library-group pins-section" :aria-label="t.pins.title" data-testid="library-pins">
     <div class="library-group-heading"><h2>{{ t.pins.title }}</h2></div>
     <ul>
-      <li v-for="pin in entries" :key="pin.path" class="pin-row" :class="{ missing: pin.missing, selected: !pin.missing && (pin.kind === 'folder' ? library.scope.directoryPath === pin.path : tabs.activePath === pin.path) }" data-object-row :data-pin-path="pin.path">
+      <li v-for="pin in entries" :key="pin.path" class="pin-row" :class="{ missing: pin.missing, selected: !pin.missing && (pin.kind === 'folder' ? tabs.activePath === LIBRARY_TAB && library.scope.directoryPath === pin.path : tabs.activePath === pin.path) }" data-object-row :data-pin-path="pin.path">
         <button class="ghost pin-link" :disabled="pin.missing" :title="pin.path + (pin.missing ? '\n' + t.pins.missingHint : '')" data-testid="pin-open" @click="open(pin)">
           <TriangleAlert v-if="pin.missing" :size="14" /><Folder v-else-if="pin.kind === 'folder'" :size="15" /><FileText v-else :size="15" />
           <span class="pin-text"><span class="pin-name">{{ pin.name }}</span><span v-if="pin.parent" class="pin-parent">{{ pin.parent }}</span></span>

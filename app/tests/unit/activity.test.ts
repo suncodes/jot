@@ -6,7 +6,7 @@ import Database from 'better-sqlite3'
 import { ACTIVITY_DIRECTORY } from '@shared/activity'
 import { Core } from '../../electron/core'
 import { collectSessions } from '../../electron/activity/sessions'
-import { activityReportMaterial } from '../../electron/activity/documents'
+import { activityPath, activityReportMaterial, writeFacts } from '../../electron/activity/documents'
 import { activityId } from '../../electron/activity/system'
 import type { ActivitySource } from '../../electron/activity/types'
 import { localDay } from '../../electron/util/time'
@@ -214,6 +214,86 @@ describe('活动记录', () => {
     await app.activity.run()
     await app.quiesce()
     expect(fake.requests).toHaveLength(collected)
+  }, 30_000)
+
+  test('活动摘要超长时使用压缩提示并保存结果', async () => {
+    const base = fixture('summary-overflow')
+    const { repo } = prepareRepo(base)
+    const log = path.join(base, 'cli-home', '.codex', 'sessions', 'rollout-main.jsonl')
+    write(log, jsonl(codexEvents(repo)))
+    const fake = await startFakeLlm(request => {
+      const text = JSON.stringify(request.messages)
+      if (text.includes('上一份 JSON 的 summary 超过')) return JSON.stringify({ summary: '压缩后的活动摘要', tags: ['压缩'] })
+      if (String(request.messages[0]?.content).includes('{"items"')) return JSON.stringify({ items: ['完成模块配置项并通过验证'] })
+      return JSON.stringify({ summary: '超长'.repeat(4000), tags: [] })
+    })
+    models.push(fake)
+    const app = await openApp(base, fake)
+    const { sources } = await app.activity.refresh()
+    await app.activity.set({ enabled: true, sourceIds: [sources[0]!.id], summary: true, includeDiff: false })
+    await app.activity.run()
+    await app.quiesce()
+    expect(app.activity.summarizeDate(localDay(now))).toEqual({ count: 1 })
+    await app.quiesce()
+    const [entry] = app.index.allDocs()
+    const note = await app.vault.read({ path: entry!.path })
+    expect(note.body).toContain('压缩后的活动摘要')
+    expect(fake.requests.some(request => JSON.stringify(request.messages).includes('summary 目标控制在 4800 个字符以内'))).toBe(true)
+    expect(fake.requests.some(request => JSON.stringify(request.messages).includes('上一份 JSON 的 summary 超过'))).toBe(true)
+    expect(fake.requests).toHaveLength(2)
+    expect(note.properties?.activity_summary_through).toBeDefined()
+
+    const failedReply = JSON.stringify({ summary: '超长'.repeat(4000), tags: [] })
+    fake.setResponder(() => failedReply)
+    expect(app.activity.summarizeDate(localDay(now))).toEqual({ count: 1 })
+    await app.quiesce()
+    expect(fake.requests).toHaveLength(4)
+    expect(app.jobs.latestByKey('activity-summary:' + entry!.path)).toMatchObject({ state: 'failed', attempts: 1 })
+    expect((await app.vault.read({ path: entry!.path })).hash).toBe(note.hash)
+  }, 30_000)
+
+  test('长活动分段提取事项，旧摘要和各段证据一起参与最终合并', async () => {
+    const base = fixture('summary-batches')
+    const firstFact = '此前已验证的成果'
+    const lastFact = '新材料结尾已验证的成果'
+    const fake = await startFakeLlm(() => JSON.stringify({ summary: firstFact, tags: [] }))
+    models.push(fake)
+    const app = await openApp(base, fake)
+    await app.activity.set({ enabled: true, git: false, summary: true })
+    const date = localDay(now)
+    const target = activityPath(date)
+    const firstKey = activityId('first')
+    await writeFacts(app.vault, target, date, [{ key: firstKey, at: textAt(-60_000), cli: 'Codex', description: firstFact }])
+    await app.idle()
+    const key = 'activity-summary:' + target
+    app.jobs.enqueue('activity-summary', { path: target, force: false }, { target, dedupeKey: key })
+    await app.quiesce()
+    expect((await app.vault.read({ path: target })).properties?.activity_summary_through).toBe(firstKey)
+
+    const events = Array.from({ length: 60 }, (_, index) => ({
+      key: activityId('new', String(index)), at: textAt(-59_000 + index), cli: 'Codex' as const,
+      description: '会话结论 · ' + '可回溯证据'.repeat(130) + (index === 59 ? lastFact : ''),
+    }))
+    await writeFacts(app.vault, target, date, events)
+    const before = fake.requests.length
+    fake.setResponder(request => {
+      const text = JSON.stringify(request.messages)
+      if (String(request.messages[0]?.content).includes('{"items"')) {
+        return JSON.stringify({ items: [text.includes(lastFact) ? lastFact : '新的事项线索'] })
+      }
+      return JSON.stringify({ summary: text.includes(firstFact) && text.includes(lastFact) ? firstFact + '\n' + lastFact : '证据不完整', tags: [] })
+    })
+    app.jobs.enqueue('activity-summary', { path: target, force: false }, { target, dedupeKey: key })
+    await app.quiesce()
+    const requests = fake.requests.slice(before)
+    const extracts = requests.filter(request => JSON.stringify(request.messages).includes('提取这段活动记录中的核心事项'))
+    expect(extracts.length).toBeGreaterThan(1)
+    expect(extracts.every(request => !JSON.stringify(request.messages).includes(firstFact))).toBe(true)
+    expect(JSON.stringify(requests.at(-1)?.messages)).toContain(lastFact)
+    const saved = await app.vault.read({ path: target })
+    expect(saved.body).toContain('## AI 活动摘要\n\n' + firstFact + '\n' + lastFact)
+    expect(saved.properties?.activity_summary_through).toBe(events.at(-1)?.key)
+    expect(app.jobs.latestByKey(key)).toMatchObject({ state: 'done' })
   }, 30_000)
 
   test('两轮采集把进行中的微调更新为可核对的成果，摘要在途时仍能跟进', async () => {

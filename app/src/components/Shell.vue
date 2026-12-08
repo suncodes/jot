@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { isReservedShortcut, shortcutFromEvent } from '@shared/shortcut-keys'
-import { mappedPath } from '@shared/files'
 import { isAbsoluteFilePath } from '@shared/file-links'
 import { Bot, Activity, CalendarDays, FilePlus2, Layers, Moon, MoreHorizontal, PanelLeft, PanelRight, Search, Settings as SettingsIcon, Sun, X } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -56,7 +55,7 @@ const timeline = computed(() => tabs.activePath === TODAY_TAB)
 const now = new Date()
 const timelineDate = ref([now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-'))
 const modelText = computed(() => ({ ok: t.status.modelOk, 'not-configured': t.status.modelNotConfigured, unavailable: t.status.modelUnavailable })[app.modelState])
-const showQuickOpen = ref(false)
+const showQuickOpen = computed({ get: () => tabs.quickOpen, set: value => { tabs.quickOpen = value } })
 const toolsOpen = ref(false)
 const utility = ref<'files' | 'search' | null>(null)
 const viewport = ref(window.innerWidth)
@@ -76,7 +75,7 @@ watch(() => app.vault.path, () => { extensions.reset(); void extensions.refresh(
 
 function openTimeline(): void { utility.value = null; void tabs.open(TODAY_TAB, { newTab: true, title: t.library.timeline }) }
 function onCaptureSaved(path: string): void {
-  toasts.info(t.library.ideaSaved, { label: t.library.openIdea, run: () => tabs.open(path, { newTab: true }) })
+  toasts.info(t.library.ideaSaved, { label: t.library.openIdea, run: async () => { await tabs.open(path, { newTab: true }) } })
 }
 function openLibrary(): void { utility.value = null; void tabs.open(LIBRARY_TAB, { newTab: true, title: t.library.title }) }
 async function showUtility(view: 'files' | 'search', keepAgent = false): Promise<void> {
@@ -235,22 +234,25 @@ function onKey(e: KeyboardEvent): void {
   else if (key === ',') run(() => (app.showSettings = true))
 }
 const onResize = () => { viewport.value = window.innerWidth }
+const onKeyUp = (event: KeyboardEvent) => { if (event.key === 'Control' || event.key === 'Meta') tabs.endCycle() }
 onMounted(() => {
   offs.push(extensions.connect(), useLibraryPinsStore().connect())
   if (!tabs.tabs.length) openTimeline()
   window.addEventListener('keydown', onKey); window.addEventListener('resize', onResize)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', tabs.endCycle)
   window.addEventListener('jot:find', onFindRequest)
   window.addEventListener('keydown', onFindKey, true)
   offs.push(on('hotkey:conflict', ({ hotkey }) => toasts.error(t.hotkey.conflict(hotkey), { label: t.hotkey.goSettings, run: () => { app.settingsSection = 'capture'; app.showSettings = true } })),
     on('storage:changed', change => {
       if (!change.moves) return
       const libraryMoves = change.moves.filter(move => !isAbsoluteFilePath(move.from) && !isAbsoluteFilePath(move.to))
-      for (const tab of [...tabs.tabs]) tabs.retarget(tab.path, mappedPath(tab.path, libraryMoves))
+      tabs.applyMoves(libraryMoves)
       library.applyMoves(libraryMoves)
     }))
 
 })
-onUnmounted(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); window.removeEventListener('jot:find', onFindRequest); window.removeEventListener('keydown', onFindKey, true); offs.forEach((off) => off()) })
+onUnmounted(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', tabs.endCycle); window.removeEventListener('resize', onResize); window.removeEventListener('jot:find', onFindRequest); window.removeEventListener('keydown', onFindKey, true); offs.forEach((off) => off()) })
 </script>
 
 <template>
@@ -353,7 +355,8 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); window.removeE
 .panel-title { height:var(--tabbar-height); display:flex; align-items:center; justify-content:space-between; padding:0 var(--space-3); border-bottom:1px solid var(--border); flex:none; font-size:var(--font-size-small); }
 .resizer { position:absolute; top:0; bottom:0; width:5px; cursor:col-resize; z-index:5; }
 .resizer.right { right:-3px; }.resizer.left { left:0; }.resizer:hover { background:var(--accent-soft); }
-.tabbar { flex:none; height:var(--tabbar-height); display:flex; align-items:center; padding:0 var(--space-3); gap:var(--space-1); border-bottom:1px solid var(--border); overflow-x:auto; }
+.tabbar { flex:none; min-width:0; height:var(--tabbar-height); display:flex; align-items:center; padding:0 var(--space-3); gap:var(--space-1); border-bottom:1px solid var(--border); overflow:hidden; }
+.side-toggle { flex:none; }
 .side-toggle { color:var(--text-muted); flex:none; }
 .stage { flex:1; min-height:0; position:relative; overflow:auto; }
 .content-empty { height:100%; display:grid; place-items:center; }

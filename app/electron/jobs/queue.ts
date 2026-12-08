@@ -299,8 +299,8 @@ export class JobQueue {
         this.set(job.id, { state: 'waiting-model', model_waits: job.model_waits + 1, next_run_at: this.now() + (code === 'LLM_NOT_CONFIGURED' ? 3_600_000 : wait), error: message })
       } else if (code === 'LLM_REASONING_UNSUPPORTED' || job.type !== 'reindex' && (code === 'INVALID_INPUT' || code === 'LLM_CONTEXT_LIMIT')) {
         this.set(job.id, { state: 'failed', attempts: job.attempts + 1, error: message })
-      } else if (job.type === 'classify' && code === 'LLM_BAD_OUTPUT') {
-        // 正文不可分析或整理结果无效时等用户处理，不反复提交同一份材料。
+      } else if ((job.type === 'classify' || job.type === 'activity-summary') && code === 'LLM_BAD_OUTPUT') {
+        // 结构化输出无效时等用户处理，不反复提交同一份材料。
         this.set(job.id, { state: 'failed', attempts: job.attempts + 1, error: message })
       } else if (code === 'NOT_FOUND') {
         // 目标已经不在了（比如文件被删），不用再试

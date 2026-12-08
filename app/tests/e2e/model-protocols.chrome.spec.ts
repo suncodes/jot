@@ -1,13 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ServerResponse } from 'node:http'
-import vue from '@vitejs/plugin-vue'
-import { createServer } from 'vite'
 import { test, expect } from '../chrome/fixtures'
-import { testApp } from '../helpers/test-app'
+import { chromeShell } from '../helpers/chrome-shell'
 import { startProtocolLlm } from '../helpers/fake-protocols'
 import { startModelList } from '../helpers/fake-models'
-import type { Channel } from '../../shared/ipc'
 import { REASONING_EFFORTS } from '../../shared/reasoning'
 import { activityPath, writeFacts } from '../../electron/activity/documents'
 import { activityId } from '../../electron/activity/system'
@@ -15,41 +11,10 @@ import { localDay } from '../../electron/util/time'
 import { selectOption } from './helpers'
 
 async function fixture() {
-  const clients = new Set<ServerResponse>()
-  const app = await testApp((name, payload) => {
-    for (const client of clients) client.write('data: ' + JSON.stringify({ name, payload }) + String.fromCharCode(10, 10))
-  })
+  const shell = await chromeShell()
   const responses = await startProtocolLlm('openai-responses'), anthropic = await startProtocolLlm('anthropic-messages')
-  const root = path.resolve(import.meta.dirname, '../..')
-  const server = await createServer({
-    configFile: false, root, cacheDir: path.join(app.tmp.dir, 'vite-cache'),
-    plugins: [vue(), {
-      name: 'jot-test-ipc',
-      configureServer({ middlewares }) {
-        middlewares.use('/__jot-test-events', (req, res) => {
-          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-          res.write(': connected' + String.fromCharCode(10, 10)); clients.add(res)
-          req.on('close', () => clients.delete(res))
-        })
-        middlewares.use('/__jot-test-ipc', (req, res) => {
-          const chunks: Buffer[] = []
-          req.on('data', (chunk: Buffer) => chunks.push(chunk))
-          req.on('end', async () => {
-            try {
-              const input = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { channel: Channel; args: never }
-              const data = await app.call(input.channel, input.args)
-              res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: true, data }))
-            } catch (error) { res.end(JSON.stringify({ ok: false, error: { code: 'INVALID_INPUT', message: (error as Error).message } })) }
-          })
-        })
-      },
-    }],
-    resolve: { alias: { '@': path.join(root, 'src'), '@shared': path.join(root, 'shared') } },
-    server: { host: '127.0.0.1', port: 0 },
-  })
-  await server.listen()
-  return { app, responses, anthropic, url: server.resolvedUrls!.local[0]! + 'tests/chrome/model-form.html',
-    async close() { for (const client of clients) client.end(); await server.close(); await responses.close(); await anthropic.close(); await app.close() },
+  return { app: shell.app, responses, anthropic, url: shell.url,
+    async close() { await responses.close(); await anthropic.close(); await shell.close() },
   }
 }
 
@@ -264,6 +229,7 @@ test('Chrome：标签右键按左右及其他关闭，保存失败保留标签�
     await expect(page.getByTestId('tab')).toHaveCount(2)
     await expect(page.getByTestId('toast').filter({ hasText: '测试保存失败' })).toBeVisible()
     await page.evaluate(() => (window as unknown as { __removeEditor: () => void }).__removeEditor())
+    await page.getByTestId('toast').filter({ hasText: '测试保存失败' }).getByRole('button', { name: '关闭', exact: true }).click()
     await page.keyboard.press('Control+l')
     await selectOption(page, 'agent-model', 'responses-model')
     await expect(page.getByTestId('agent-model')).toHaveAttribute('data-value', 'responses-model')
