@@ -28,6 +28,11 @@ pnpm test:packed open-source-release.spec.ts
 - `packed/`：真实发行包和配套资源，明确指定场景，不默认全跑所有历史阶段。
 - `llm/`：需明确配置的真实模型专项，不是普通 PR 的默认检查。
 - `perf/`：性能专项，按需要运行。
+- `integration/cloud-live.test.ts`：用户明确授权后执行 `pnpm test:cloud-live`，使用本机已配置 S3 的隔离前缀验证 32 MiB／64 MiB 随机附件的上传、增量、恢复与 SHA-256，结束时清理本次对象及其可访问的历史版本。默认测试不收集此文件；多连接时通过 `JOT_CLOUD_SOURCE_VAULT_ID` 指定来源库，`JOT_CLOUD_LIVE_SIZES=50,51` 可调整诊断大小（单位 MiB），`JOT_CLOUD_LIVE_EXTRA_BYTES=1` 可验证精确边界。真实服务会产生流量，凭证仅经隔离 Electron 进程传入内存。摘要输出到终端，临时报告随工作区测试数据一起清理；正式结论写入项目实施文档。
+
+分片上传改动运行 `pnpm exec vitest run tests/unit/cloud-multipart.test.ts tests/unit/cloud.test.ts`，覆盖阈值、8 MiB 分片／3 并发、失败片单独重试、取消及创建中取消、完成失败、Abort 权限错误、任务字节进度和流式下载取消。真实大附件专项可设置 `JOT_CLOUD_LIVE_SIZES=64,256` 和 `JOT_CLOUD_LIVE_CANCEL=1`；校验备份恢复外，还验证取消后应用自行清理 multipart 会话，最终清理当前对象、可访问历史版本和测试前缀下的未完成会话。
+
+增量检查运行 `pnpm exec vitest run tests/unit/cloud-incremental.test.ts`，直接统计内容工作线程、目录枚举与 SQLite Backup API 的调用：无变化周期不调用这些入口，明确修改的文件仅处理该路径，未变大附件不重读。覆盖启动缓存、属性校准补漏、低频全量校验、同连接／外部数据库写入、目录移动删除、在途变化、失败缓存不提交和丢失对象按需补传。真实 S3 专项也断言无变化时文件读取列表为空，笔记增量只读取对应文件。
 
 目录中保留了一些历史阶段场景。它们不是当前全部功能均通过的证明；遇到过期目录或交互预期时先核对当前产品边界，不增加兼容逻辑来迎合旧断言。原型专项场景已删除，不作为发行测试入口。
 

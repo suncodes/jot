@@ -19,25 +19,42 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | Package | Version | License |
 | --- | --- | --- |
 | [@anthropic-ai/sdk](https://www.npmjs.com/package/@anthropic-ai/sdk/v/0.129.0) | 0.129.0 | MIT |
+| [@aws-sdk/checksums](https://www.npmjs.com/package/@aws-sdk/checksums/v/3.1002.8) | 3.1002.8 | Apache-2.0 |
 | [@aws-sdk/client-bedrock-runtime](https://www.npmjs.com/package/@aws-sdk/client-bedrock-runtime/v/3.1127.0) | 3.1127.0 | Apache-2.0 |
+| [@aws-sdk/client-s3](https://www.npmjs.com/package/@aws-sdk/client-s3/v/3.1186.0) | 3.1186.0 | Apache-2.0 |
 | [@aws-sdk/core](https://www.npmjs.com/package/@aws-sdk/core/v/3.981.0) | 3.981.0 | Apache-2.0 |
+| [@aws-sdk/core](https://www.npmjs.com/package/@aws-sdk/core/v/3.981.3) | 3.981.3 | Apache-2.0 |
 | [@aws-sdk/credential-provider-env](https://www.npmjs.com/package/@aws-sdk/credential-provider-env/v/3.972.84) | 3.972.84 | Apache-2.0 |
+| [@aws-sdk/credential-provider-env](https://www.npmjs.com/package/@aws-sdk/credential-provider-env/v/3.972.87) | 3.972.87 | Apache-2.0 |
 | [@aws-sdk/credential-provider-http](https://www.npmjs.com/package/@aws-sdk/credential-provider-http/v/3.972.86) | 3.972.86 | Apache-2.0 |
+| [@aws-sdk/credential-provider-http](https://www.npmjs.com/package/@aws-sdk/credential-provider-http/v/3.972.90) | 3.972.90 | Apache-2.0 |
 | [@aws-sdk/credential-provider-ini](https://www.npmjs.com/package/@aws-sdk/credential-provider-ini/v/3.973.30) | 3.973.30 | Apache-2.0 |
+| [@aws-sdk/credential-provider-ini](https://www.npmjs.com/package/@aws-sdk/credential-provider-ini/v/3.973.34) | 3.973.34 | Apache-2.0 |
 | [@aws-sdk/credential-provider-login](https://www.npmjs.com/package/@aws-sdk/credential-provider-login/v/3.972.92) | 3.972.92 | Apache-2.0 |
+| [@aws-sdk/credential-provider-login](https://www.npmjs.com/package/@aws-sdk/credential-provider-login/v/3.972.95) | 3.972.95 | Apache-2.0 |
+| [@aws-sdk/credential-provider-node](https://www.npmjs.com/package/@aws-sdk/credential-provider-node/v/3.972.101) | 3.972.101 | Apache-2.0 |
 | [@aws-sdk/credential-provider-node](https://www.npmjs.com/package/@aws-sdk/credential-provider-node/v/3.972.97) | 3.972.97 | Apache-2.0 |
 | [@aws-sdk/credential-provider-process](https://www.npmjs.com/package/@aws-sdk/credential-provider-process/v/3.972.84) | 3.972.84 | Apache-2.0 |
+| [@aws-sdk/credential-provider-process](https://www.npmjs.com/package/@aws-sdk/credential-provider-process/v/3.972.87) | 3.972.87 | Apache-2.0 |
 | [@aws-sdk/credential-provider-sso](https://www.npmjs.com/package/@aws-sdk/credential-provider-sso/v/3.973.28) | 3.973.28 | Apache-2.0 |
+| [@aws-sdk/credential-provider-sso](https://www.npmjs.com/package/@aws-sdk/credential-provider-sso/v/3.973.31) | 3.973.31 | Apache-2.0 |
 | [@aws-sdk/credential-provider-web-identity](https://www.npmjs.com/package/@aws-sdk/credential-provider-web-identity/v/3.972.90) | 3.972.90 | Apache-2.0 |
+| [@aws-sdk/credential-provider-web-identity](https://www.npmjs.com/package/@aws-sdk/credential-provider-web-identity/v/3.972.93) | 3.972.93 | Apache-2.0 |
 | [@aws-sdk/eventstream-handler-node](https://www.npmjs.com/package/@aws-sdk/eventstream-handler-node/v/3.972.42) | 3.972.42 | Apache-2.0 |
+| [@aws-sdk/lib-storage](https://www.npmjs.com/package/@aws-sdk/lib-storage/v/3.1186.0) | 3.1186.0 | Apache-2.0 |
 | [@aws-sdk/middleware-eventstream](https://www.npmjs.com/package/@aws-sdk/middleware-eventstream/v/3.972.38) | 3.972.38 | Apache-2.0 |
+| [@aws-sdk/middleware-sdk-s3](https://www.npmjs.com/package/@aws-sdk/middleware-sdk-s3/v/3.972.93) | 3.972.93 | Apache-2.0 |
 | [@aws-sdk/middleware-websocket](https://www.npmjs.com/package/@aws-sdk/middleware-websocket/v/3.972.66) | 3.972.66 | Apache-2.0 |
 | [@aws-sdk/nested-clients](https://www.npmjs.com/package/@aws-sdk/nested-clients/v/3.998.3) | 3.998.3 | Apache-2.0 |
+| [@aws-sdk/nested-clients](https://www.npmjs.com/package/@aws-sdk/nested-clients/v/3.998.6) | 3.998.6 | Apache-2.0 |
 | [@aws-sdk/signature-v4-multi-region](https://www.npmjs.com/package/@aws-sdk/signature-v4-multi-region/v/3.996.52) | 3.996.52 | Apache-2.0 |
+| [@aws-sdk/signature-v4-multi-region](https://www.npmjs.com/package/@aws-sdk/signature-v4-multi-region/v/3.996.53) | 3.996.53 | Apache-2.0 |
 | [@aws-sdk/token-providers](https://www.npmjs.com/package/@aws-sdk/token-providers/v/3.1127.0) | 3.1127.0 | Apache-2.0 |
 | [@aws-sdk/token-providers](https://www.npmjs.com/package/@aws-sdk/token-providers/v/3.1166.0) | 3.1166.0 | Apache-2.0 |
 | [@aws-sdk/types](https://www.npmjs.com/package/@aws-sdk/types/v/3.975.1) | 3.975.1 | Apache-2.0 |
+| [@aws-sdk/types](https://www.npmjs.com/package/@aws-sdk/types/v/3.975.2) | 3.975.2 | Apache-2.0 |
 | [@aws-sdk/xml-builder](https://www.npmjs.com/package/@aws-sdk/xml-builder/v/3.972.43) | 3.972.43 | Apache-2.0 |
+| [@aws-sdk/xml-builder](https://www.npmjs.com/package/@aws-sdk/xml-builder/v/3.972.44) | 3.972.44 | Apache-2.0 |
 | [@aws/lambda-invoke-store](https://www.npmjs.com/package/@aws/lambda-invoke-store/v/0.3.0) | 0.3.0 | Apache-2.0 |
 | [@babel/helper-string-parser](https://www.npmjs.com/package/@babel/helper-string-parser/v/7.29.14) | 7.29.14 | MIT |
 | [@babel/helper-validator-identifier](https://www.npmjs.com/package/@babel/helper-validator-identifier/v/7.29.7) | 7.29.7 | MIT |
@@ -85,13 +102,15 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [@protobufjs/pool](https://www.npmjs.com/package/@protobufjs/pool/v/1.1.0) | 1.1.0 | BSD-3-Clause |
 | [@protobufjs/utf8](https://www.npmjs.com/package/@protobufjs/utf8/v/1.1.2) | 1.1.2 | BSD-3-Clause |
 | [@silvia-odwyer/photon-node](https://www.npmjs.com/package/@silvia-odwyer/photon-node/v/0.3.4) | 0.3.4 | Apache-2.0 |
-| [@smithy/core](https://www.npmjs.com/package/@smithy/core/v/3.40.0) | 3.40.0 | Apache-2.0 |
+| [@smithy/core](https://www.npmjs.com/package/@smithy/core/v/3.42.0) | 3.42.0 | Apache-2.0 |
 | [@smithy/credential-provider-imds](https://www.npmjs.com/package/@smithy/credential-provider-imds/v/4.5.2) | 4.5.2 | Apache-2.0 |
+| [@smithy/credential-provider-imds](https://www.npmjs.com/package/@smithy/credential-provider-imds/v/4.6.0) | 4.6.0 | Apache-2.0 |
 | [@smithy/fetch-http-handler](https://www.npmjs.com/package/@smithy/fetch-http-handler/v/5.8.1) | 5.8.1 | Apache-2.0 |
 | [@smithy/node-http-handler](https://www.npmjs.com/package/@smithy/node-http-handler/v/4.12.1) | 4.12.1 | Apache-2.0 |
 | [@smithy/node-http-handler](https://www.npmjs.com/package/@smithy/node-http-handler/v/4.14.2) | 4.14.2 | Apache-2.0 |
 | [@smithy/signature-v4](https://www.npmjs.com/package/@smithy/signature-v4/v/5.7.5) | 5.7.5 | Apache-2.0 |
-| [@smithy/types](https://www.npmjs.com/package/@smithy/types/v/4.20.0) | 4.20.0 | Apache-2.0 |
+| [@smithy/signature-v4](https://www.npmjs.com/package/@smithy/signature-v4/v/5.7.6) | 5.7.6 | Apache-2.0 |
+| [@smithy/types](https://www.npmjs.com/package/@smithy/types/v/4.21.0) | 4.21.0 | Apache-2.0 |
 | [@stablelib/base64](https://www.npmjs.com/package/@stablelib/base64/v/1.0.1) | 1.0.1 | MIT |
 | [@types/node](https://www.npmjs.com/package/@types/node/v/24.19.2) | 24.19.2 | MIT |
 | [@types/retry](https://www.npmjs.com/package/@types/retry/v/0.12.0) | 0.12.0 | MIT |
@@ -120,6 +139,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [bowser](https://www.npmjs.com/package/bowser/v/2.15.0) | 2.15.0 | MIT |
 | [brace-expansion](https://www.npmjs.com/package/brace-expansion/v/5.0.12) | 5.0.12 | MIT |
 | [buffer-equal-constant-time](https://www.npmjs.com/package/buffer-equal-constant-time/v/1.0.1) | 1.0.1 | BSD-3-Clause |
+| [buffer](https://www.npmjs.com/package/buffer/v/5.6.0) | 5.6.0 | MIT |
 | [chalk](https://www.npmjs.com/package/chalk/v/6.0.0) | 6.0.0 | MIT |
 | [chokidar](https://www.npmjs.com/package/chokidar/v/6.0.0) | 6.0.0 | MIT |
 | [crelt](https://www.npmjs.com/package/crelt/v/1.0.7) | 1.0.7 | MIT |
@@ -134,6 +154,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [entities](https://www.npmjs.com/package/entities/v/7.0.1) | 7.0.1 | BSD-2-Clause |
 | [entities](https://www.npmjs.com/package/entities/v/8.1.0) | 8.1.0 | BSD-2-Clause |
 | [estree-walker](https://www.npmjs.com/package/estree-walker/v/2.0.2) | 2.0.2 | MIT |
+| [events](https://www.npmjs.com/package/events/v/3.3.0) | 3.3.0 | MIT |
 | [extend](https://www.npmjs.com/package/extend/v/3.0.2) | 3.0.2 | MIT |
 | [fast-sha256](https://www.npmjs.com/package/fast-sha256/v/1.3.0) | 1.3.0 | Unlicense |
 | [fetch-blob](https://www.npmjs.com/package/fetch-blob/v/3.2.0) | 3.2.0 | MIT |
@@ -150,7 +171,9 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [http-proxy-agent](https://www.npmjs.com/package/http-proxy-agent/v/9.1.0) | 9.1.0 | MIT |
 | [https-proxy-agent](https://www.npmjs.com/package/https-proxy-agent/v/7.0.6) | 7.0.6 | MIT |
 | [https-proxy-agent](https://www.npmjs.com/package/https-proxy-agent/v/9.1.0) | 9.1.0 | MIT |
+| [ieee754](https://www.npmjs.com/package/ieee754/v/1.2.1) | 1.2.1 | BSD-3-Clause |
 | [ignore](https://www.npmjs.com/package/ignore/v/7.0.8) | 7.0.8 | MIT |
+| [inherits](https://www.npmjs.com/package/inherits/v/2.0.4) | 2.0.4 | ISC |
 | [isexe](https://www.npmjs.com/package/isexe/v/2.0.0) | 2.0.0 | ISC |
 | [jiti](https://www.npmjs.com/package/jiti/v/2.7.0) | 2.7.0 | MIT |
 | [js-yaml](https://www.npmjs.com/package/js-yaml/v/4.3.2) | 4.3.2 | MIT |
@@ -188,9 +211,11 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [proxy-agent-negotiate](https://www.npmjs.com/package/proxy-agent-negotiate/v/1.1.0) | 1.1.0 | MIT |
 | [punycode.js](https://www.npmjs.com/package/punycode.js/v/2.3.1) | 2.3.1 | MIT |
 | [quickjs-wasi](https://www.npmjs.com/package/quickjs-wasi/v/3.6.2) | 3.6.2 | MIT |
+| [readable-stream](https://www.npmjs.com/package/readable-stream/v/3.6.2) | 3.6.2 | MIT |
 | [readdirp](https://www.npmjs.com/package/readdirp/v/5.1.1) | 5.1.1 | MIT |
 | [retry](https://www.npmjs.com/package/retry/v/0.12.0) | 0.12.0 | MIT |
 | [retry](https://www.npmjs.com/package/retry/v/0.13.1) | 0.13.1 | MIT |
+| [safe-buffer](https://www.npmjs.com/package/safe-buffer/v/5.1.2) | 5.1.2 | MIT |
 | [safe-buffer](https://www.npmjs.com/package/safe-buffer/v/5.2.1) | 5.2.1 | MIT |
 | [semver](https://www.npmjs.com/package/semver/v/7.8.5) | 7.8.5 | ISC |
 | [shebang-command](https://www.npmjs.com/package/shebang-command/v/2.0.0) | 2.0.0 | MIT |
@@ -198,6 +223,8 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [signal-exit](https://www.npmjs.com/package/signal-exit/v/3.0.7) | 3.0.7 | ISC |
 | [source-map-js](https://www.npmjs.com/package/source-map-js/v/1.2.2) | 1.2.2 | BSD-3-Clause |
 | [standardwebhooks](https://www.npmjs.com/package/standardwebhooks/v/1.1.1) | 1.1.1 | MIT |
+| [stream-browserify](https://www.npmjs.com/package/stream-browserify/v/3.0.0) | 3.0.0 | MIT |
+| [string_decoder](https://www.npmjs.com/package/string_decoder/v/1.1.1) | 1.1.1 | MIT |
 | [style-mod](https://www.npmjs.com/package/style-mod/v/4.1.4) | 4.1.4 | MIT |
 | [ts-algebra](https://www.npmjs.com/package/ts-algebra/v/2.0.0) | 2.0.0 | MIT |
 | [tslib](https://www.npmjs.com/package/tslib/v/2.9.1) | 2.9.1 | 0BSD |
@@ -207,6 +234,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [ulid](https://www.npmjs.com/package/ulid/v/3.0.2) | 3.0.2 | MIT |
 | [undici-types](https://www.npmjs.com/package/undici-types/v/7.24.6) | 7.24.6 | MIT |
 | [undici](https://www.npmjs.com/package/undici/v/8.12.3) | 8.12.3 | MIT |
+| [util-deprecate](https://www.npmjs.com/package/util-deprecate/v/1.0.2) | 1.0.2 | MIT |
 | [vue](https://www.npmjs.com/package/vue/v/3.5.45) | 3.5.45 | MIT |
 | [w3c-keyname](https://www.npmjs.com/package/w3c-keyname/v/2.2.8) | 2.2.8 | MIT |
 | [web-streams-polyfill](https://www.npmjs.com/package/web-streams-polyfill/v/3.3.3) | 3.3.3 | MIT |
@@ -217,6 +245,8 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 
 ## Inventory roots
 
+- `@aws-sdk/client-s3`
+- `@aws-sdk/lib-storage`
 - `@codemirror/autocomplete`
 - `@codemirror/commands`
 - `@codemirror/lang-markdown`

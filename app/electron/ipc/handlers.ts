@@ -51,6 +51,18 @@ export function createHandlers(core: Core, platform: Platform): Handlers {
   }
   return {
     ...core.operations.handlers,
+    'cloud:status': () => core.cloud.status(),
+    'cloud:configure': input => {
+      if (openingVault) throw new JotError('CONFLICT', '正在切换库，请稍后重试')
+      return core.cloud.configure(input)
+    },
+    'cloud:test': () => core.cloud.test(),
+    'cloud:run': () => core.cloud.run(),
+    'cloud:cancel': () => core.cloud.cancel(),
+    'cloud:networkOnline': () => core.cloud.networkRestored(),
+    'cloud:history': input => core.cloud.history(input),
+    'cloud:restore': input => core.cloud.restore(input),
+    'cloud:pickDirectory': () => platform.pickDirectory(),
     'activity:status': () => core.activity.loadStatus(),
     'activity:refresh': ({ distribution }) => core.activity.refresh(distribution),
     'activity:set': input => core.activity.set(input),

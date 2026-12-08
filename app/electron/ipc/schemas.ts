@@ -1,6 +1,7 @@
 import { modelCatalogInput, modelDiscoveryInput, modelId, reasoningEffort } from '../settings/model-schema'
 import { MODEL_PROTOCOLS } from '@shared/model-protocol'
 import { z, type ZodType } from 'zod'
+import { cloudHistoryQuery, cloudRestoreInput, cloudSettingsInput } from '../cloud/schema'
 import { MODEL_BUDGET_BOUNDS } from '@shared/model-budget'
 import { COMMAND_IDENTIFIER, EXTENSION_IDENTIFIER } from '@shared/commands'
 import { appExtensionId, appExtensionImportRequest, appExtensionProfileInput, profileShortcutInput, noteTemplate, shortcutConfiguration, templatePath, workReportOptions } from '../extensions/schema'
@@ -51,6 +52,15 @@ const material = z.object({ kind: z.enum(['file', 'folder']), value: z.string().
 const assistantContext = z.object({ agentId: z.string().min(1), modelId: modelId.optional(), references: z.array(material).max(30), strict: z.boolean(), skillIds: z.array(z.string()).max(100), reasoningEffort: reasoningEffort.optional(), reasoningModel: z.string().max(1500).optional() }).strict()
 /** 每个通道的参数校验。主进程入口统一校验，不通过返回 INVALID_INPUT。 */
 export const argSchemas: Record<Channel, ZodType> = {
+  'cloud:status': none,
+  'cloud:configure': cloudSettingsInput,
+  'cloud:test': none,
+  'cloud:run': none,
+  'cloud:cancel': none,
+  'cloud:networkOnline': none,
+  'cloud:history': cloudHistoryQuery,
+  'cloud:restore': cloudRestoreInput,
+  'cloud:pickDirectory': none,
   'activity:status': none,
   'activity:refresh': z.object({ distribution: distributionName.optional() }).strict(),
   'activity:set': z.object({

@@ -167,6 +167,7 @@ async function bootstrap(): Promise<void> {
   const core = new Core({
     now: Number.isNaN(testNow) ? undefined : () => new Date(testNow + (Date.now() - startedAt)),
     userDataDir: app.getPath('userData'),
+    appVersion: app.getVersion(),
     bundledPluginRoot: app.isPackaged ? path.join(process.resourcesPath, 'plugins') : path.join(appRoot, 'resources/plugins'),
     bundledAppExtensionRoot: app.isPackaged ? path.join(process.resourcesPath, 'app-extensions') : path.join(appRoot, 'resources/app-extensions'),
     secrets,

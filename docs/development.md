@@ -24,6 +24,11 @@ pnpm dev
 | `pnpm exec vitest run tests/unit/model-protocols.test.ts` | Responses、Anthropic 原生流式、工具、推理、预算及压缩 |
 | `pnpm test:chrome` | 使用本机 Chrome 验证模型协议表单与窄窗布局 |
 | `pnpm exec vitest run tests/unit/work-reports.test.ts` | 指定业务单元 |
+| `pnpm exec vitest run tests/unit/cloud.test.ts` | S3 签名请求、分页、增量快照、WAL 恢复、取消与重试 |
+| `pnpm exec vitest run tests/unit/cloud-multipart.test.ts` | 分片阈值、大小／并发、失败片重试、取消清理与流式下载字节进度 |
+| `pnpm exec vitest run tests/unit/cloud-incremental.test.ts` | 增量读取／暂存次数、属性补漏、缓存恢复、数据库写入检测与在途事件 |
+| `pnpm test:chrome cloud-backup.chrome.spec.ts` | 显式 Chrome 验证云配置、后台备份、历史恢复及保存保护 |
+| `pnpm test:cloud-live` | 明确授权后，用已配置 S3 的隔离前缀验证真实大附件、增量和恢复；会产生网络流量 |
 | `pnpm build` | 主进程、预加载和界面构建 |
 | `pnpm exec playwright test --config playwright.packed.config.ts open-source-release.spec.ts` | 现有发行包的隔离冒烟 |
 | `pnpm app:dist` | Windows x64 安装器及 win-unpacked |

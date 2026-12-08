@@ -23,6 +23,24 @@
     "source": "https://github.com/aws/aws-sdk-js-v3/blob/bc4f776516826288239de8a3a21200f886424319/LICENSE",
     "note": "Shared repository license text; locked npm package metadata declares Apache-2.0."
   },
+  "@aws-sdk/credential-provider-http@3.972.90": {
+    "file": "upstream/aws-sdk-LICENSE.txt",
+    "license": "Apache-2.0",
+    "source": "https://github.com/aws/aws-sdk-js-v3/blob/bc4f776516826288239de8a3a21200f886424319/LICENSE",
+    "note": "Shared repository license text; locked npm package metadata declares Apache-2.0."
+  },
+  "@aws-sdk/credential-provider-login@3.972.95": {
+    "file": "upstream/aws-sdk-LICENSE.txt",
+    "license": "Apache-2.0",
+    "source": "https://github.com/aws/aws-sdk-js-v3/blob/bc4f776516826288239de8a3a21200f886424319/LICENSE",
+    "note": "Shared repository license text; locked npm package metadata declares Apache-2.0."
+  },
+  "@aws-sdk/nested-clients@3.998.6": {
+    "file": "upstream/aws-sdk-LICENSE.txt",
+    "license": "Apache-2.0",
+    "source": "https://github.com/aws/aws-sdk-js-v3/blob/bc4f776516826288239de8a3a21200f886424319/LICENSE",
+    "note": "Shared repository license text; locked npm package metadata declares Apache-2.0."
+  },
   "proxy-agent-negotiate@1.1.0": {
     "file": "upstream/proxy-agents-LICENSE.txt",
     "license": "MIT",

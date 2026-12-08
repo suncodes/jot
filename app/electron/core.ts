@@ -1,5 +1,6 @@
 import { WorkReportService } from './operations/work-reports'
 import { ActivityService } from './activity/service'
+import { CloudService, type CloudOptions } from './cloud/service'
 import type { ActivityDiscoveryOptions } from './activity/sources'
 import { AiExecutor } from './agent/executor'
 import { ContentService } from './content/scope'
@@ -52,6 +53,8 @@ export interface CoreOptions {
   systemDarkMode?: () => boolean
   activityDiscovery?: ActivityDiscoveryOptions
   activityTraceEnv?: NodeJS.ProcessEnv
+  appVersion?: string
+  cloudStoreFactory?: CloudOptions['storeFactory']
 }
 
 /**
@@ -86,6 +89,7 @@ export class Core {
   readonly workDiary: WorkDiaryService
   readonly workReports: WorkReportService
   readonly activity: ActivityService
+  readonly cloud: CloudService
   private scheduleTimer: NodeJS.Timeout | null = null
   /** 正在进行的定时检查，关闭前要等它结束 */
   private ticking: Promise<unknown> = Promise.resolve()
@@ -185,6 +189,8 @@ export class Core {
       discovery: opts.activityDiscovery, traceEnv: opts.activityTraceEnv, now: () => this.now(),
       changed: () => opts.emit('activity:changed', null), mutate: operation => this.mutate(operation),
     })
+    this.cloud = new CloudService({ userDataDir: opts.userDataDir, secrets: opts.secrets, state: this.state,
+      appVersion: opts.appVersion, storeFactory: opts.cloudStoreFactory, emit: status => opts.emit('cloud:changed', status) })
     this.jobs.register('activity-summary', (payload, ctx) =>
       this.activity.summarize(String(payload.path), payload.force === true, ctx.signal, ctx.recordExecution))
     this.extensions = new AppExtensionManager(this, opts.bundledAppExtensionRoot ?? path.resolve(import.meta.dirname, '../../resources/app-extensions'),
@@ -270,6 +276,7 @@ export class Core {
   }
 
   private async openCurrentVault(dir: string, create: boolean): Promise<{ path: string }> {
+    await this.cloud.close()
     await this.idle()
     this.extensions.clear()
     if (this.scheduleTimer) clearInterval(this.scheduleTimer)
@@ -296,7 +303,9 @@ export class Core {
       await this.settings.setVaultPath(opened.path)
       this.jobs.start()
       this.maintenance.reset()
+      await this.cloud.open(opened.path).catch(() => console.warn('[cloud] 云备份初始化失败；本地笔记库仍可使用，请在云备份设置中检查配置'))
     } catch (error) {
+      await this.cloud.close()
       await this.activity.close()
       this.state.close(); this.index.close(); await this.vault.close()
       throw error
@@ -508,6 +517,7 @@ export class Core {
   }
 
   private async disposeCurrentVault(preserveJobs = false): Promise<void> {
+    await this.cloud.close()
     if (this.scheduleTimer) clearInterval(this.scheduleTimer)
     this.scheduleTimer = null
     await this.activity.close()

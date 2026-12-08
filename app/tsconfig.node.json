@@ -20,6 +20,8 @@
     "vitest.config.ts",
     "vitest.llm.config.ts",
     "tests/perf/**/*.ts",
+    "tests/integration/**/*.ts",
+    "vitest.cloud.config.ts",
     "vitest.perf.config.ts"
   ]
 }

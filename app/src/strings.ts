@@ -8,6 +8,27 @@ export function reasoningEffortLabel(effort: ReasoningEffort): string {
 
 export const t = {
   appName: 'Jot',
+  cloud: {
+    title: '云端备份', intro: '将已保存的笔记、附件和应用状态增量备份到自己的 S3 存储，保留历史版本。',
+    endpoint: 'Endpoint', endpointHint: 'AWS S3 可留空，其他服务填写 HTTPS 地址', region: 'Region', bucket: 'Bucket', prefix: 'Prefix',
+    accessKeyId: 'Access Key', secretAccessKey: 'Secret Key', credentialsSaved: '凭证已加密保存，留空保留', credentialsRequired: '填写存储服务凭证',
+    forcePathStyle: '使用 Path-style 地址', automatic: '启用自动备份', interval: '检查间隔（分钟）',
+    scheduleHint: '文件保存后约 30 秒合并备份，连续修改最多等待 5 分钟。只读取变化文件；每 30 分钟属性校准、每 24 小时完整校验。关闭应用后停止运行。',
+    save: '保存配置', test: '测试已保存连接', run: '立即备份', cancel: '取消任务', saved: '云备份配置已保存',
+    vaultId: '远端库标识', vaultIdHint: '换机器恢复时，填写原库标识并配置相同的 Bucket 和 Prefix。',
+    checked: '最近检查', backedUp: '最近备份', never: '尚未执行', pending: '新的变化将在下一轮检查',
+    phases: { queued: '等待执行', scanning: '扫描与暂存', uploading: '上传', downloading: '下载', verifying: '校验', done: '已完成', failed: '失败', cancelled: '已取消' },
+    progress: (done: number, total: number) => `${done} / ${total} 个文件`,
+    bytesProgress: (done: string, total: string) => `已处理 ${done} / ${total}`, transferProgress: '传输进度',
+    history: '历史备份', refresh: '查询历史', remoteVaultId: '恢复来源库标识', historyEmpty: '没有历史备份', more: '加载更早备份',
+    restore: '恢复到新目录', restoreTitle: '恢复云端备份', chooseDirectory: '选择空目录', destination: '恢复目录',
+    restoreHint: '恢复为独立的新库，当前库保持不变。模型凭证需重新配置；恢复的后台任务暂停，需手动重试。',
+    restoreStarted: '恢复任务已开始，可在云端备份中查看进度',
+    scopeHint: '包含隐藏属性、库内配置、回收站及对话状态；索引恢复后重建。不包含未保存草稿、模型密钥和本机设置。',
+    consistencyHint: '每个文件和数据库副本均经过校验；持续编辑时，整个库可能包含不同采集时刻的数据。',
+    privacyHint: '文件通过 HTTPS 发送到配置的存储服务，首版不提供客户端端到端加密。',
+    configurationChanged: '有未保存的配置，请先保存后执行云端操作。',
+  },
   reasoning: {
     title: '推理强度',
     shortTitle: '推理',
@@ -193,7 +214,7 @@ export const t = {
       shortcuts: '快捷操作', extensions: '应用扩展', storage: '存储与维护', about: '关于',
     },
     keywords: {
-      vault: '目录 路径 备份 文件夹', appearance: '主题 深色 浅色 侧栏 宽度 布局 窗口 关闭 退出 后台 托盘',
+      vault: '目录 路径 备份 文件夹 S3 云端 同步', appearance: '主题 深色 浅色 侧栏 宽度 布局 窗口 关闭 退出 后台 托盘',
       model: 'AI 模型 上下文 推理 密钥 压缩 连接', capture: '灵感 自动分类 属性 日总结 捕获 时间 开机启动 全局快捷键',
       activity: 'Agent CLI WSL Git Trace2 提交 仓库 采集 摘要',
       shortcuts: '快捷键 命令 快捷栏 固定 排序', extensions: '插件 安装 更新 卸载 日记 工作日记 个人日记 模板 配置 草稿 日报 OKR 工程日志',

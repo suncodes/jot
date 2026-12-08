@@ -38,6 +38,7 @@ export const useAppStore = defineStore('app', () => {
     vault.value = v
     settings.value = s
     await refreshStatus()
+    window.addEventListener('online', () => { void call('cloud:networkOnline').catch(() => {}) })
     applyTheme(s.appearance.theme)
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (settings.value) applyTheme(settings.value.appearance.theme)
