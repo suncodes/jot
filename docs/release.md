@@ -55,6 +55,6 @@ Get-FileHash -LiteralPath "Jot-0.1.0-windows-x64.zip" -Algorithm SHA256
 
 `ci.yml` 在 Windows 上检查元数据、许可证、类型、Lint、定向回归、构建及发行包冒烟，并上传候选产物。
 
-`release.yml` 仅在维护者推送 `v*` 标签时运行，强制标签与 `app/package.json` 一致。它重新构建、测试发行包、生成 ZIP 和 SHA256，再创建 **草稿 Release**。0.x 或带预发行标识的版本标记为 prerelease；维护者检查后手动发布。
+`release.yml` 仅在维护者推送 `v*` 标签时运行，强制标签与 `app/package.json` 一致。它重新构建并测试发行包，将安装包、ZIP 和 SHA-256 校验文件上传到 Release 草稿后自动公开。0.x 或带预发行标识的版本会标记为预发行。
 
 本地脚本不会推送标签、上传文件或创建远程 Release。首次发布前还需由维护者确认仓库公开范围和 Git 历史策略。代码签名与自动更新尚未配置，不能将校验值描述为签名或发布者身份保证。
