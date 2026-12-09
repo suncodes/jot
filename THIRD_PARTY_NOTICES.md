@@ -51,6 +51,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [@aws-sdk/signature-v4-multi-region](https://www.npmjs.com/package/@aws-sdk/signature-v4-multi-region/v/3.996.53) | 3.996.53 | Apache-2.0 |
 | [@aws-sdk/token-providers](https://www.npmjs.com/package/@aws-sdk/token-providers/v/3.1127.0) | 3.1127.0 | Apache-2.0 |
 | [@aws-sdk/token-providers](https://www.npmjs.com/package/@aws-sdk/token-providers/v/3.1166.0) | 3.1166.0 | Apache-2.0 |
+| [@aws-sdk/token-providers](https://www.npmjs.com/package/@aws-sdk/token-providers/v/3.1185.0) | 3.1185.0 | Apache-2.0 |
 | [@aws-sdk/types](https://www.npmjs.com/package/@aws-sdk/types/v/3.975.1) | 3.975.1 | Apache-2.0 |
 | [@aws-sdk/types](https://www.npmjs.com/package/@aws-sdk/types/v/3.975.2) | 3.975.2 | Apache-2.0 |
 | [@aws-sdk/xml-builder](https://www.npmjs.com/package/@aws-sdk/xml-builder/v/3.972.43) | 3.972.43 | Apache-2.0 |
