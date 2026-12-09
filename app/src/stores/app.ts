@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { AppInfo, JobsSummary, ModelState, Settings, SettingsInput, VaultStatus } from '@shared/types'
 import { call, on } from '@/api'
+import { finishCloudApply, prepareCloudApply } from '@/utils/pendingEdits'
 
 /** 应用级状态：库、设置、模型状态、布局 */
 export const useAppStore = defineStore('app', () => {
@@ -39,6 +40,11 @@ export const useAppStore = defineStore('app', () => {
     settings.value = s
     await refreshStatus()
     window.addEventListener('online', () => { void call('cloud:networkOnline').catch(() => {}) })
+    on('cloud:prepareApply', async ({ id }) => {
+      try { await prepareCloudApply(id); await call('cloud:applyReady', { id, ready: true }) }
+      catch { finishCloudApply(id); await call('cloud:applyReady', { id, ready: false }).catch(() => {}) }
+    })
+    on('cloud:applyFinished', ({ id }) => finishCloudApply(id))
     applyTheme(s.appearance.theme)
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (settings.value) applyTheme(settings.value.appearance.theme)

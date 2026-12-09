@@ -56,12 +56,12 @@ async function apply(): Promise<void> {
 </script>
 
 <template>
-  <div class="settings-row">
-    <span>{{ t.settings.vaultPath }}</span>
+  <div class="vault-settings-row">
     <div class="vault-path">
+      <span>{{ t.settings.vaultPath }}</span>
       <code class="selectable" data-testid="settings-vault-path">{{ path }}</code>
-      <button type="button" class="ghost" data-testid="settings-vault-location" @click="show">{{ labels.change }}</button>
     </div>
+    <button type="button" class="ghost" data-testid="settings-vault-location" @click="show">{{ labels.change }}</button>
   </div>
   <AppDialog v-if="open" :title="labels.change" :busy="busy || choosing" scroll-body @close="open = false">
     <div class="location-body">
@@ -94,7 +94,7 @@ async function apply(): Promise<void> {
 </template>
 
 <style scoped>
-.vault-path { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2); min-width:0; }
+.vault-path { display:grid; gap:var(--space-1); min-width:0; }
 .vault-path code, .location-target code { min-width:0; overflow-wrap:anywhere; }
 .location-body, .location-target { display:grid; gap:var(--space-3); }
 .location-target button { justify-self:start; }

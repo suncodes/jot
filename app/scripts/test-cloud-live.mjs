@@ -16,12 +16,13 @@ const runRoot = path.join(taskRoot, 'run-' + runId)
 fs.mkdirSync(runRoot)
 const report = path.join(runRoot, 'report.json')
 const vitestCli = path.join(appRoot, 'node_modules/vitest/vitest.mjs')
+const requested = process.argv.slice(2)
 let child
 const stop = () => child?.kill('SIGTERM')
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)
 try {
-  child = spawn(process.execPath, [vitestCli, 'run', '--config', 'vitest.cloud.config.ts'], {
+  child = spawn(process.execPath, [vitestCli, 'run', '--config', 'vitest.cloud.config.ts', ...(requested.length ? requested : ['cloud-live.test.ts'])], {
     cwd: appRoot, stdio: 'inherit',
     env: { ...process.env, JOT_CLOUD_LIVE: '1', JOT_CLOUD_LIVE_RUN_ID: runId, JOT_CLOUD_LIVE_ROOT: runRoot, JOT_CLOUD_LIVE_REPORT: report,
       TEMP: runRoot, TMP: runRoot, TMPDIR: runRoot, JOT_NO_DOTENV: '1' },
@@ -37,7 +38,9 @@ try {
     if (fs.existsSync(report)) {
     const result = JSON.parse(fs.readFileSync(report, 'utf8'))
     console.log('真实 S3 隔离测试摘要：' + JSON.stringify({ runId, sourceSettingsUnchanged: result.sourceSettingsUnchanged, setupError: result.setupError,
-      cases: result.cases.map(item => ({ bytes: item.bytes, status: item.status,
+      protocol: result.protocol,
+      sync: result.sync,
+      cases: (result.cases ?? []).map(item => ({ bytes: item.bytes, status: item.status,
         uploadMilliseconds: item.uploads.find(transfer => transfer.bytes === item.bytes)?.milliseconds,
         downloadMilliseconds: item.downloads.find(transfer => transfer.bytes === item.bytes)?.milliseconds,
         hashMatches: item.restoredSha256 ? item.expectedSha256 === item.restoredSha256 : undefined,

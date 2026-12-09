@@ -209,9 +209,7 @@ test('普通设置不中止回答；真正主进程强退后恢复已中断进�
     expect(retried.messages).toHaveLength(4)
     expect(retried.messages.filter(m => m.runState === 'interrupted')).toHaveLength(1)
     await page.getByTestId('ribbon-settings').click()
-    await page.getByTestId('settings-backup').locator('summary').click()
-    await expect(page.getByTestId('settings-backup')).toContainText('.jot/')
-    await expect(page.getByTestId('settings-backup')).toContainText('重建索引')
-    await shot(page, 'reliability-backup-hint')
+    await expect(page.getByTestId('settings-current-vault')).toBeVisible()
+    await expect(page.getByTestId('settings-backup')).toHaveCount(0)
   } finally { release('清理等待') }
 })

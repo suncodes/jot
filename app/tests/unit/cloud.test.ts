@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CloudSettingsInput, CloudSnapshot, CloudStatus } from '@shared/cloud'
 import { CloudService } from '../../electron/cloud/service'
 import { CloudSettingsStore } from '../../electron/cloud/settings'
+import { DAY_MS } from '../../electron/cloud/backup-history'
 import { parseSnapshot } from '../../electron/cloud/schema'
 import { S3ObjectStore } from '../../electron/cloud/s3-store'
 import { StateStore } from '../../electron/state/state'
@@ -121,7 +122,7 @@ describe('S3 云端备份与恢复', () => {
     finally { restored.close() }
     const snapshot = JSON.parse([...app.remote.objects].find(([key]) => key.endsWith(first.key))![1].body.toString()) as CloudSnapshot
     const file = snapshot.files.find(item => item.path === 'content/资料.md')!
-    const object = [...app.remote.objects].find(([key]) => key.endsWith('objects/' + file.sha256))![1]
+    const object = [...app.remote.objects].find(([key]) => key.endsWith('/' + file.sha256))![1]
     object.body = Buffer.from('corrupted')
     const damaged = path.join(app.temporary.dir, 'damaged'); fs.mkdirSync(damaged)
     app.service.restore({ key: first.key, directory: damaged }); await app.service.settle()
@@ -144,7 +145,7 @@ describe('S3 云端备份与恢复', () => {
     expect(() => app.service.status()).toThrow('请先打开笔记库')
   })
 
-  it('文件变化等待合并，定时检查不依赖本地变化，重启可恢复备份基线', async () => {
+  it('每天最多自动执行一次备份检查，重启延续当天的备份记录', async () => {
     const app = await fixture()
     await app.service.configure({ ...app.input, enabled: true })
     app.service.tick(); await app.service.settle()
@@ -153,13 +154,14 @@ describe('S3 云端备份与恢复', () => {
     app.service.markDirty(); app.advance(29000); app.service.tick()
     expect(app.service.status().task!.id).toBe(first)
     app.advance(1001); app.service.tick(); await app.service.settle()
-    expect(app.service.status().task!.id).not.toBe(first)
+    expect(app.service.status().task!.id).toBe(first)
     expect((await app.service.history({})).items).toHaveLength(1)
     const second = app.service.status().task!.id
-    app.advance(300001); app.service.tick(); await app.service.settle()
+    app.advance(DAY_MS); app.service.tick(); await app.service.settle()
     expect(app.service.status().task!.id).not.toBe(second)
-    await app.service.close(); await app.service.open(app.root); await app.service.settle()
     expect(app.service.status().task?.message).toContain('没有变化')
+    await app.service.close(); await app.service.open(app.root); await app.service.settle()
+    expect((await app.service.history({})).items).toHaveLength(1)
   })
 
   it('在途任务期间的新修改留到下一轮；上传失败后按退避时间重试', async () => {
@@ -176,7 +178,7 @@ describe('S3 云端备份与恢复', () => {
     app.write('content/资料.md', 'after'); app.service.markDirty()
     release.release(); await app.service.settle()
     expect(app.service.status().pending).toBe(true)
-    app.advance(31000); app.service.tick(); await app.service.settle()
+    app.advance(DAY_MS); app.service.tick(); await app.service.settle()
     expect((await app.service.history({})).items).toHaveLength(2)
     upload.mockRestore()
     vi.spyOn(S3ObjectStore.prototype, 'upload').mockRejectedValueOnce(new Error('transient fixture'))
@@ -186,9 +188,9 @@ describe('S3 云端备份与恢复', () => {
     app.advance(14000); app.service.tick(); expect(app.service.status().task!.id).toBe(failedTask)
     app.advance(1001); app.service.tick(); await app.service.settle()
     expect(app.service.status().task?.phase).toBe('done')
-    const lastTask = app.service.status().task!.id
+    const backups = await app.service.history({})
     app.service.networkRestored(); await app.service.settle()
-    expect(app.service.status().task!.id).not.toBe(lastTask)
+    expect(await app.service.history({})).toEqual(backups)
   })
 
   it('切库取消在途上传，旧任务和云配置不写入新库', async () => {

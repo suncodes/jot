@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { search, searchKeymap } from '@codemirror/search'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -15,6 +15,8 @@ const props = defineProps<{ modelValue: string; plain?: boolean; readOnly?: bool
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const host = ref<HTMLDivElement | null>(null)
 let view: EditorView | null = null
+const editability = new Compartment()
+const readonlyExtensions = () => [EditorState.readOnly.of(!!props.readOnly), EditorView.editable.of(!props.readOnly)]
 
 const theme = EditorView.theme({
   '&': { height: '100%', fontSize: 'var(--font-size-text)', color: 'var(--text-normal)', backgroundColor: 'transparent' },
@@ -61,8 +63,7 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: [
         history(),
-        EditorState.readOnly.of(!!props.readOnly),
-        EditorView.editable.of(!props.readOnly),
+        editability.of(readonlyExtensions()),
         EditorView.contentAttributes.of({ tabindex: '0' }),
         ...(props.readOnly ? [lineNumbers()] : []),
         keymap.of([...searchKeymap.filter((binding) => !['Mod-f', 'Mod-h', 'F3', 'Mod-g', 'Escape'].includes(binding.key ?? '')), ...defaultKeymap, ...historyKeymap]),
@@ -92,6 +93,7 @@ watch(
 )
 
 onBeforeUnmount(() => view?.destroy())
+watch(() => props.readOnly, () => view?.dispatch({ effects: editability.reconfigure(readonlyExtensions()) }))
 
 defineExpose({
   /** 滚动到正文的第几行（从 1 开始）并把光标放过去 */

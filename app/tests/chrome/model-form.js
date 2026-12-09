@@ -12,7 +12,7 @@ events.onmessage = event => {
   for (const listener of subscribers.get(name) ?? []) listener(payload)
 }
 window.jot = {
-  invoke: (channel, args) => fetch('/__jot-test-ipc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel, args }) }).then(async response => {
+  invoke: (channel, args) => fetch('/__jot-test-ipc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel, args: structuredClone(args) }) }).then(async response => {
     const text = await response.text()
     if (!response.ok) throw new Error('Test IPC ' + response.status + ': ' + text)
     return JSON.parse(text)

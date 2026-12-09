@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CloudService } from '../../electron/cloud/service'
-import { INVENTORY_RECONCILE_MS, INVENTORY_VERIFY_MS } from '../../electron/cloud/inventory'
+import { BACKUP_VERIFY_MS, DAY_MS } from '../../electron/cloud/backup-history'
 import * as fileWorker from '../../electron/cloud/file-worker'
 import { S3ObjectStore } from '../../electron/cloud/s3-store'
 import { StateStore } from '../../electron/state/state'
@@ -19,7 +19,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice
 async function fixture() {
   const tmp = makeTmpDir('cloud-incremental'), remote = await startFakeS3(), root = path.join(tmp.dir, 'vault'), userDataDir = path.join(tmp.dir, 'user')
   const vault = new VaultService(), state = new StateStore()
-  let now = Date.now()
+  let now = new Date(2026, 10, 19, 12).getTime()
   const service = new CloudService({ userDataDir, state, secrets: { encrypt: () => 'memory-fixture', decrypt: () => JSON.stringify({ accessKeyId: 'fixture-access', secretAccessKey: 'fixture-secret' }) }, now: () => now, emit: () => {} })
   cleanup.push(async () => { await service.close(); state.close(); await vault.close(); await remote.close(); tmp.cleanup() })
   await vault.open(root, true); state.open(path.join(root, '.jot/state.db')); await service.open(root)
@@ -36,27 +36,28 @@ async function fixture() {
   const worker = vi.spyOn(fileWorker, 'processFiles'), backup = vi.spyOn(state.raw, 'backup')
   const processed = () => worker.mock.calls.flatMap(call => call[0].map(file => file.path))
   const advance = (milliseconds: number) => { now += milliseconds }
-  const automatic = async (milliseconds = 31000) => { advance(milliseconds); service.tick(); await service.settle() }
+  const automatic = async (milliseconds = DAY_MS) => { advance(milliseconds); service.tick(); await service.settle() }
   const cache = path.join(userDataDir, 'cloud', service.status().settings.vaultId, 'inventory.json')
   return { tmp, remote, root, state, service, write, worker, backup, processed, advance, automatic, cache }
 }
 
 describe('云备份增量检查与资源开销', () => {
-  it('无变化的周期检查不枚举目录、不计算文件哈希、不导出状态库、不请求远端', async () => {
+  it('同一天的后台检查不枚举目录、不计算文件哈希、不导出状态库、不请求远端', async () => {
     const app = await fixture(), readDirectory = vi.spyOn(fs.promises, 'readdir'), before = app.remote.requests.length
+    const first = app.service.status().task!.id
     await app.automatic(5 * 60000 + 1)
-    expect(app.service.status().task?.message).toContain('没有变化')
+    expect(app.service.status().task?.id).toBe(first)
     expect(app.processed()).toEqual([]); expect(app.backup).not.toHaveBeenCalled(); expect(readDirectory).not.toHaveBeenCalled()
     expect(app.remote.requests).toHaveLength(before)
   })
 
-  it('明确变化路径仅处理该文件，未变化附件不读取或暂存', async () => {
+  it('每日属性校准只读取变化的正文，复用未变化附件', async () => {
     const app = await fixture(), readDirectory = vi.spyOn(fs.promises, 'readdir')
     app.write('content/笔记.md', 'second'); app.service.markDirty('content/笔记.md')
     await app.automatic()
     expect(app.service.status().task?.phase).toBe('done')
     expect(app.processed()).toEqual(['content/笔记.md'])
-    expect(app.backup).not.toHaveBeenCalled(); expect(readDirectory).not.toHaveBeenCalled()
+    expect(app.backup).not.toHaveBeenCalled(); expect(readDirectory).toHaveBeenCalled()
     expect((await app.service.history({})).items).toHaveLength(2)
   })
 
@@ -71,24 +72,24 @@ describe('云备份增量检查与资源开销', () => {
   it('同连接写入和外部 WAL 提交都只触发状态库导出，checkpoint 不触发重复导出', async () => {
     const app = await fixture()
     app.state.raw.prepare('INSERT INTO conversations VALUES (?,?,?,?,?)').run('local', 'local', null, '2026-01-01', '2026-01-01')
-    await app.automatic(); await app.automatic()
+    await app.automatic(); await app.automatic(31000)
     expect(app.processed()).toEqual(['.jot/state.db']); expect(app.backup).toHaveBeenCalledTimes(1)
     app.worker.mockClear(); app.backup.mockClear()
     const external = new Database(path.join(app.root, '.jot/state.db'))
     try { external.prepare('INSERT INTO conversations VALUES (?,?,?,?,?)').run('external', 'external', null, '2026-01-01', '2026-01-01') }
     finally { external.close() }
-    await app.automatic(); await app.automatic()
+    await app.automatic(); await app.automatic(31000)
     expect(app.processed()).toEqual(['.jot/state.db']); expect(app.backup).toHaveBeenCalledTimes(1)
     app.worker.mockClear(); app.backup.mockClear()
     app.state.raw.pragma('wal_checkpoint(TRUNCATE)'); app.service.markDirty('.jot/state.db-wal')
-    await app.automatic(5 * 60000)
+    await app.automatic()
     expect(app.processed()).toEqual([]); expect(app.backup).not.toHaveBeenCalled()
   })
 
-  it('监听遗漏通过 30 分钟属性校准发现，仅重新读取变化的模板和属性文件', async () => {
+  it('每日属性校准补偿监听遗漏，只读取变化的模板和属性文件', async () => {
     const app = await fixture()
     app.write('templates/模板.md', 'missed-template'); app.write('content/附件.bin.meta.yaml', 'tags: [修改]')
-    await app.automatic(INVENTORY_RECONCILE_MS + 1)
+    await app.automatic()
     expect(app.service.status().task?.phase).toBe('done')
     expect(app.processed().sort()).toEqual(['content/附件.bin.meta.yaml', 'templates/模板.md'])
     expect(app.backup).not.toHaveBeenCalled()
@@ -122,12 +123,14 @@ describe('云备份增量检查与资源开销', () => {
 
   it('重启复用未变附件缓存，重新确认状态库；损坏缓存回退完整校验', async () => {
     const app = await fixture()
+    app.advance(DAY_MS)
     await app.service.close(); await app.service.open(app.root); await app.service.settle()
     expect(app.service.status().task?.phase).toBe('done')
     expect(app.processed()).toEqual(['.jot/state.db']); expect(app.backup).toHaveBeenCalledTimes(1)
     app.worker.mockClear(); app.backup.mockClear()
     await app.service.close()
     fs.writeFileSync(app.cache, '{invalid', 'utf8')
+    app.advance(DAY_MS)
     await app.service.open(app.root); await app.service.settle()
     expect(app.service.status().task?.phase).toBe('done')
     expect(app.processed()).toContain('content/附件.bin'); expect(app.processed()).toContain('.jot/state.db')
@@ -139,6 +142,7 @@ describe('云备份增量检查与资源开销', () => {
     const inventory = JSON.parse(fs.readFileSync(app.cache, 'utf8')) as { files: { path: string; sha256: string }[] }
     inventory.files.find(file => file.path === 'content/附件.bin')!.sha256 = '0'.repeat(64)
     fs.writeFileSync(app.cache, JSON.stringify(inventory), 'utf8')
+    app.advance(DAY_MS)
     await app.service.open(app.root); await app.service.settle()
     expect(app.service.status().task?.phase).toBe('done')
     expect(app.processed()).toContain('content/附件.bin')
@@ -153,9 +157,9 @@ describe('云备份增量检查与资源开销', () => {
     expect(app.backup).not.toHaveBeenCalled()
   })
 
-  it('24 小时完整校验会重新读取全部内容，而非仅信任属性缓存', async () => {
+  it('七天完整校验重新读取内容，补充每日的属性扫描', async () => {
     const app = await fixture()
-    await app.automatic(INVENTORY_VERIFY_MS + 1)
+    await app.automatic(BACKUP_VERIFY_MS + 1)
     expect(app.processed()).toEqual(expect.arrayContaining(['content/附件.bin', 'content/笔记.md', 'templates/模板.md', '.jot/state.db']))
     expect(app.backup).toHaveBeenCalledTimes(1)
     expect((await app.service.history({})).items).toHaveLength(1)
@@ -168,7 +172,7 @@ describe('云备份增量检查与资源开销', () => {
       if (!paused) { paused = true; entered.release(); await release.promise }
       return original.apply(this, args)
     })
-    app.write('content/笔记.md', 'during-one'); app.service.markDirty('content/笔记.md'); app.advance(31000); app.service.tick()
+    app.write('content/笔记.md', 'during-one'); app.service.markDirty('content/笔记.md'); app.advance(DAY_MS); app.service.tick()
     await entered.promise
     app.write('content/笔记.md', 'during-two'); app.service.markDirty('content/笔记.md')
     release.release(); await app.service.settle(); await app.automatic()
@@ -183,7 +187,7 @@ describe('云备份增量检查与资源开销', () => {
 
   it('远端对象缺失时按需暂存补传，缓存中的未变文件不批量重读', async () => {
     const app = await fixture(), sha256 = createHash('sha256').update('first').digest('hex')
-    const object = [...app.remote.objects.keys()].find(name => name.endsWith('objects/' + sha256))!
+    const object = [...app.remote.objects.keys()].find(name => name.endsWith('/' + sha256))!
     app.remote.objects.delete(object)
     app.service.run(); await app.service.settle()
     expect(app.service.status().task?.phase).toBe('done'); expect(app.remote.objects.has(object)).toBe(true)

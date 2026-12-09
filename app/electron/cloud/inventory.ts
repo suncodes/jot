@@ -50,13 +50,13 @@ export function inventoryFingerprint(directories: string[], files: CloudFile[]):
     ...(file.path === '.jot/state.db' ? {} : { mtimeMs: file.mtimeMs }) })) })).digest('hex')
 }
 
-export async function loadInventory(file: string, root: string): Promise<BackupInventory | null> {
+export async function loadInventory(file: string, root: string, contentOnly = false): Promise<BackupInventory | null> {
   try {
     const bytes = await fs.readFile(file, 'utf8')
     const parsed = inventorySchema.safeParse(JSON.parse(bytes))
     if (!parsed.success || parsed.data.root !== inventoryRootKey(root) || parsed.data.files.length + parsed.data.directories.length > 100000) return null
     const names = [...parsed.data.directories, ...parsed.data.files.map(entry => entry.path)].map(inventoryPathKey)
-    if (new Set(names).size !== names.length || !parsed.data.files.some(entry => entry.path === '.jot/state.db')) return null
+    if (new Set(names).size !== names.length || !contentOnly && !parsed.data.files.some(entry => entry.path === '.jot/state.db')) return null
     if (parsed.data.fingerprint !== inventoryFingerprint(parsed.data.directories, parsed.data.files)) return null
     return parsed.data
   } catch { return null }

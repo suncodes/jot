@@ -34,6 +34,14 @@ pnpm test:packed open-source-release.spec.ts
 
 增量检查运行 `pnpm exec vitest run tests/unit/cloud-incremental.test.ts`，直接统计内容工作线程、目录枚举与 SQLite Backup API 的调用：无变化周期不调用这些入口，明确修改的文件仅处理该路径，未变大附件不重读。覆盖启动缓存、属性校准补漏、低频全量校验、同连接／外部数据库写入、目录移动删除、在途变化、失败缓存不提交和丢失对象按需补传。真实 S3 专项也断言无变化时文件读取列表为空，笔记增量只读取对应文件。
 
+文件级同步运行 `pnpm exec vitest run tests/unit/cloud-conditional.test.ts tests/unit/cloud-sync-plan.test.ts tests/unit/cloud-sync.test.ts`，覆盖条件写入兼容、过期与竞争拒绝、独立基线、属性关联、首次关联预览、双端冲突、删除与离线复活保护、head 提交确认丢失、正文和属性间中断、下载校验及取消恢复。增量场景检查新下载附件的最终属性缓存，以及本地无变化时只获取远端 head、复用版本清单。
+
+首次使用流程运行 `pnpm exec vitest run tests/unit/cloud-onboarding.test.ts`，覆盖同一 S3 独立上传多库、口令查找和更换、新目录加入、替换保留原库、下载校验、取消重试及后续双向同步。Chrome 同步专项通过两端界面验证上传、设置共享口令、下载并打开和替换确认。
+
+`tests/unit/cloud-retention.test.ts` 覆盖旧恢复点确认、默认期限、最新恢复点保护、并发清理与上传结果，以及清理后的完整恢复。Chrome 云端专项还覆盖无连接配置的邀请加入、分开的保存和测试、按名称恢复及保留期限确认。
+
+`pnpm test:chrome cloud-sync.chrome.spec.ts cloud-backup.chrome.spec.ts` 使用 Google Chrome 检查同步操作、草稿保护和冲突副本，并强制延迟旧响应，验证新进度不会回退。真实服务经授权后运行 `pnpm test:cloud-sync-live`，默认两个隔离设备同步 64／256 MiB 随机附件并验证哈希、冲突保留两份和删除传播；可用 `JOT_CLOUD_LIVE_SYNC_SIZES=1` 缩小协议回归流量。该测试复用原隔离凭证和清理工具，不操作既有备份；原 `pnpm test:cloud-live` 默认继续只运行备份专项。
+
 目录中保留了一些历史阶段场景。它们不是当前全部功能均通过的证明；遇到过期目录或交互预期时先核对当前产品边界，不增加兼容逻辑来迎合旧断言。原型专项场景已删除，不作为发行测试入口。
 
 测试结果、截图和打包候选属于临时产物，不提交到公开源码。验证报告应写清实际执行的范围，不将定向测试称为全量验收。

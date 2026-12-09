@@ -52,6 +52,17 @@ export function createHandlers(core: Core, platform: Platform): Handlers {
   return {
     ...core.operations.handlers,
     'cloud:status': () => core.cloud.status(),
+    'cloud:syncPublish': () => core.cloud.publishSync(),
+    'cloud:syncShare': input => core.cloud.setShare(input),
+    'cloud:syncInvite': input => core.cloud.shareInvite(input),
+    'cloud:syncFindJoin': input => core.cloud.findJoin(input),
+    'cloud:syncJoin': input => changeVault(() => core.joinCloudVault(input)),
+    'cloud:syncPreview': () => core.cloud.previewSync(),
+    'cloud:syncRun': () => core.cloud.runSync(),
+    'cloud:syncEnable': input => core.cloud.enableSync(input.enabled),
+    'cloud:syncDisconnect': () => core.cloud.disconnectSync(),
+    'cloud:syncResolve': input => core.cloud.runSync(input),
+    'cloud:applyReady': input => core.cloud.acknowledgeApply(input),
     'cloud:configure': input => {
       if (openingVault) throw new JotError('CONFLICT', '正在切换库，请稍后重试')
       return core.cloud.configure(input)
@@ -61,6 +72,11 @@ export function createHandlers(core: Core, platform: Platform): Handlers {
     'cloud:cancel': () => core.cloud.cancel(),
     'cloud:networkOnline': () => core.cloud.networkRestored(),
     'cloud:history': input => core.cloud.history(input),
+    'cloud:backupLibraries': () => core.cloud.backupLibraries(),
+    'cloud:backupDelete': input => core.cloud.deleteBackup(input),
+    'cloud:backupEnable': input => core.cloud.setBackupEnabled(input.enabled),
+    'cloud:retentionPreview': input => core.cloud.previewRetention(input.days),
+    'cloud:retentionConfirm': input => core.cloud.confirmRetention(input.token),
     'cloud:restore': input => core.cloud.restore(input),
     'cloud:pickDirectory': () => platform.pickDirectory(),
     'activity:status': () => core.activity.loadStatus(),

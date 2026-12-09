@@ -13,7 +13,7 @@ This is a **0.x preview** for Windows x64. Keep independent backups of important
 - A general assistant with `@` references, `$` or `/` skill selection, visible tool activity and citations, context usage estimates, compaction status, multiple provider channels and models, per-conversation model switching, and reasoning effort selection.
 - Local agent, skill, and AI plugin management with dependency checks. Declarative application plugins provide configurable shortcuts and diary actions.
 - File tools default to the selected notebook. Explicit absolute paths allow access outside it. Destructive operations and full-file replacement use application confirmation.
-- Background incremental backups to your own S3 storage, including notes, attachments, and conversation state, with snapshot restoration to a new folder. Automatic backups are off by default.
+- Incremental backups and snapshot restoration using your own S3 storage, with optional two-way file and attachment sync across linked devices and conflict preservation. Automatic backups and sync are off by default.
 
 ## Get started
 

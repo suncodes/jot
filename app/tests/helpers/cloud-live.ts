@@ -34,8 +34,7 @@ export async function loadLiveSource(): Promise<LiveSource> {
 }
 
 export async function decryptLiveCredentials(source: LiveSource, runRoot: string): Promise<CloudCredentials> {
-  const userData = path.join(runRoot, 'credential-helper')
-  await fs.mkdir(userData)
+  const userData = await fs.mkdtemp(path.join(runRoot, 'credential-helper-'))
   const state = JSON.parse(await fs.readFile(path.join(source.userData, 'Local State'), 'utf8')) as { os_crypt?: { encrypted_key?: string } }
   if (!state.os_crypt?.encrypted_key) throw new Error('无法读取系统加密的 S3 凭证主密钥')
   await fs.writeFile(path.join(userData, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: state.os_crypt.encrypted_key } }), { encoding: 'utf8', mode: 0o600 })
@@ -88,7 +87,8 @@ export async function writeRandomAttachment(file: string, size: number): Promise
 
 function livePrefix(connection: CloudConnection, vaultId: string, runId: string): string {
   const marker = '__jot_isolated_tests/' + runId + '/'
-  if (!connection.prefix.includes(marker) || !/^[0-9a-f-]{36}$/i.test(runId) || !/^[0-9a-f-]{36}$/i.test(vaultId)) throw new Error('远端测试前缀归属不符，拒绝清理')
+  const isolatedSyncIndex = vaultId === 'shares' && connection.prefix.endsWith(marker + 'sync-protocol')
+  if (!connection.prefix.includes(marker) || !/^[0-9a-f-]{36}$/i.test(runId) || (!isolatedSyncIndex && !/^[0-9a-f-]{36}$/i.test(vaultId))) throw new Error('远端测试前缀归属不符，拒绝清理')
   return [connection.prefix, 'jot', vaultId].filter(Boolean).join('/') + '/'
 }
 

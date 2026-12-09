@@ -109,8 +109,10 @@ describe('真实 S3 隔离：大附件备份与恢复', () => {
       if (!settings.prefix.includes('__jot_isolated_tests/' + runId + '/')) throw new Error('真实测试禁止使用原备份前缀')
       const store = new S3ObjectStore(settings, keys, vaultId)
       return {
+        readVersionedJson: store.readVersionedJson.bind(store), writeConditionalJson: store.writeConditionalJson.bind(store), testConditionalWrites: store.testConditionalWrites.bind(store),
         readJson: (key, signal) => store.readJson(key, signal), writeJson: (key, value, signal) => store.writeJson(key, value, signal),
         hasFile: (key, size, hash, signal) => store.hasFile(key, size, hash, signal), list: (prefix, signal) => store.list(prefix, signal),
+        listLibraries: signal => store.listLibraries(signal), remove: (key, signal) => store.remove(key, signal),
         test: signal => store.test(signal), close: () => store.close(),
         upload: async (key, file, size, sha256, signal, progress) => {
           const transfer: Transfer = { bytes: size, milliseconds: 0, sha256, succeeded: false, progressBytes: [] }, started = performance.now()
@@ -122,7 +124,7 @@ describe('真实 S3 隔离：大附件备份与恢复', () => {
           finally { transfer.milliseconds = performance.now() - started }
         },
         download: async (key, file, size, signal, progress) => {
-          const transfer: Transfer = { bytes: size, milliseconds: 0, sha256: key.slice('objects/'.length), succeeded: false, progressBytes: [] }, started = performance.now()
+          const transfer: Transfer = { bytes: size, milliseconds: 0, sha256: path.posix.basename(key), succeeded: false, progressBytes: [] }, started = performance.now()
           result.downloads.push(transfer)
           try { await store.download(key, file, size, signal, loaded => { transfer.progressBytes.push(loaded); progress?.(loaded) }); transfer.succeeded = true }
           finally { transfer.milliseconds = performance.now() - started }

@@ -18,6 +18,7 @@
     "test:packed": "playwright test --config playwright.packed.config.ts",
     "test:chrome": "node scripts/test-chrome.mjs",
     "test:cloud-live": "node scripts/test-cloud-live.mjs",
+    "test:cloud-sync-live": "node scripts/test-cloud-live.mjs cloud-sync-live.test.ts",
     "app:dir": "electron-vite build && electron-builder --win --dir --publish never",
     "app:dist": "electron-vite build && electron-builder --win --publish never",
     "test:perf": "vitest run --config vitest.perf.config.ts",

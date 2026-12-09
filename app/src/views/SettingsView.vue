@@ -49,8 +49,20 @@ function setCloseBehavior(closeBehavior: Settings['window']['closeBehavior']): v
   <div class="settings-page" data-testid="settings">
     <header v-show="page !== 'extensions' && page !== 'shortcuts'" class="settings-heading"><div><h2>{{ t.settings.navigation[page] }}</h2><p>{{ t.settings.descriptions[page] }}</p></div></header>
     <div v-show="page === 'vault'" data-testid="settings-page-vault">
-      <section class="settings-card"><h3>{{ t.settings.currentVault }}</h3><VaultLocationSettings v-if="app.vault.path" :path="app.vault.path" /><div class="settings-row"><span>{{ t.directory.title }}</span><button class="ghost" data-testid="settings-manage-folders" @click="openLibrary">{{ t.settings.openLibrary }}</button></div><div class="settings-row"><span>{{ t.extensions.title }}</span><button class="ghost" @click="app.settingsSection = 'extensions'">{{ t.extensions.configure }}</button></div></section>
-      <section class="settings-card"><details data-testid="settings-backup"><summary>{{ t.settings.backupTitle }}</summary><p class="small muted">{{ t.settings.backupHint }}</p></details></section>
+      <section class="settings-card" data-testid="settings-current-vault">
+        <h3>{{ t.settings.currentVault }}</h3>
+        <div class="vault-settings-rows">
+          <VaultLocationSettings v-if="app.vault.path" :path="app.vault.path" />
+          <div class="vault-settings-row">
+            <span>{{ t.directory.title }}</span>
+            <button type="button" class="ghost" data-testid="settings-manage-folders" @click="openLibrary">{{ t.settings.openLibrary }}</button>
+          </div>
+          <div class="vault-settings-row">
+            <span>{{ t.extensions.title }}</span>
+            <button type="button" class="ghost" data-testid="settings-vault-extensions" @click="app.settingsSection = 'extensions'">{{ t.extensions.configure }}</button>
+          </div>
+        </div>
+      </section>
       <CloudBackupSettings v-if="page === 'vault' && app.vault.path" :key="app.vault.path" :path="app.vault.path" />
     </div>
     <div v-show="page === 'appearance'" data-testid="settings-page-appearance">
@@ -76,7 +88,9 @@ function setCloseBehavior(closeBehavior: Settings['window']['closeBehavior']): v
       <section class="settings-card"><h3>{{ t.settings.groupJobs }}</h3><div class="settings-actions"><button data-testid="settings-jobs" @click="app.showJobs = true">{{ t.settings.viewJobs }}</button><span class="small muted">{{ t.jobs.processing(app.jobs.running + app.jobs.queued) }}<template v-if="app.jobs.failed">，{{ t.jobs.failed(app.jobs.failed) }}</template></span></div></section>
       <StorageMaintenance class="settings-card" :active="app.showSettings && page === 'storage'" @history="emit('history')" />
     </div>
-    <section v-show="page === 'about'" class="settings-card" data-testid="settings-page-about"><div class="settings-row"><span>{{ t.settings.version }}</span><span data-testid="settings-version">{{ app.info?.version }}</span></div><details><summary>{{ t.settings.backupTitle }}</summary><p class="small muted">{{ t.settings.backupHint }}</p></details></section>
+    <section v-show="page === 'about'" class="settings-card" data-testid="settings-page-about">
+      <div class="settings-row"><span>{{ t.settings.version }}</span><span data-testid="settings-version">{{ app.info?.version }}</span></div>
+    </section>
     <p v-if="error" class="settings-error" role="alert" data-testid="settings-error">{{ error }}</p>
   </div>
 </template>
@@ -86,5 +100,4 @@ function setCloseBehavior(closeBehavior: Settings['window']['closeBehavior']): v
 .check-label, .width-input { display:flex; align-items:center; gap:var(--space-2); }
 .width-input input { width:100%; max-width:280px; accent-color:var(--accent); }
 .width-input output { min-width:50px; font-size:var(--font-size-small); color:var(--text-muted); }
-details { margin-top:var(--space-3); } summary { cursor:pointer; } details p { line-height:var(--line-height); }
 </style>

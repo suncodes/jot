@@ -12,6 +12,8 @@ import { processFiles, type FileWork } from './file-worker'
 import { validCloudPath } from './schema'
 import type { CloudObjectStore } from './s3-store'
 import { databaseRevision, inventoryFingerprint, inventoryPathKey, inventoryRootKey, matchesDatabaseRevision, matchesFileStamp, type BackupInventory } from './inventory'
+import { isSyncPath } from './sync-schema'
+import { backupObjectKey } from './backup-history'
 
 export const excludedCloudPath = (relative: string): boolean => {
   const name = relative.toLowerCase()
@@ -26,6 +28,7 @@ export interface BackupCheck {
   verify: boolean
   now: number
   databaseSession: string
+  contentOnly?: boolean
 }
 export interface PreparedBackup {
   files: CloudFile[]
@@ -67,7 +70,7 @@ export async function prepareBackup(root: string, state: StateStore, temporaryRo
     }
     async function inspect(relative: string): Promise<void> {
       signal.throwIfAborted()
-      if (relative && excludedCloudPath(relative)) return
+      if (relative && (excludedCloudPath(relative) || check.contentOnly && !isSyncPath(relative))) return
       if (relative && !validCloudPath(relative)) throw new JotError('INVALID_INPUT', '文件路径不支持云备份：' + relative)
       const absolute = resolveInVault(root, relative)
       const info = await fs.lstat(absolute).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error })
@@ -106,8 +109,8 @@ export async function prepareBackup(root: string, state: StateStore, temporaryRo
     }
     signal.throwIfAborted()
     const revision = databaseRevision(state, check.databaseSession), oldDatabase = oldFiles.get('.jot/state.db')
-    if (oldDatabase && previous && !check.verify && matchesDatabaseRevision(revision, previous.database)) cachedFiles.set('.jot/state.db', oldDatabase)
-    else {
+    if (!check.contentOnly && oldDatabase && previous && !check.verify && matchesDatabaseRevision(revision, previous.database)) cachedFiles.set('.jot/state.db', oldDatabase)
+    else if (!check.contentOnly) {
       const database = path.join(stage, 'state.db')
       await state.raw.backup(database, { progress: () => { signal.throwIfAborted(); return 128 } })
       work.push({ path: '.jot/state.db', source: database, root: stage })
@@ -146,6 +149,27 @@ function contains(parent: string, target: string): boolean {
   return relative === '' || relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
 }
 
+export async function downloadCloudFiles(files: CloudFile[], directories: string[], root: string, store: CloudObjectStore, signal: AbortSignal,
+  progress: (phase: 'downloading' | 'verifying', file?: CloudFile, loaded?: number) => void, objectKey = (file: CloudFile) => 'objects/' + file.sha256) {
+  for (const name of directories) {
+    signal.throwIfAborted()
+    await fs.mkdir(resolveInVault(root, name), { recursive: true })
+  }
+  for (const file of files) {
+    signal.throwIfAborted()
+    const target = resolveInVault(root, file.path)
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    await store.download(objectKey(file), target, file.size, signal, loaded => progress('downloading', file, loaded))
+    progress('downloading', file)
+  }
+  progress('verifying')
+  const checked = await processFiles(files.map(file => ({ path: file.path, source: resolveInVault(root, file.path), root })), signal)
+  for (const [index, file] of checked.entries()) {
+    if (file.sha256 !== files[index]!.sha256 || file.size !== files[index]!.size) throw new JotError('IO_ERROR', '下载文件校验失败：' + file.path)
+  }
+  return checked
+}
+
 export async function restoreBackup(snapshot: CloudSnapshot, store: CloudObjectStore, selection: string, currentRoot: string, signal: AbortSignal, progress: (phase: 'downloading' | 'verifying', file?: CloudFile, loaded?: number) => void): Promise<string> {
   if (!path.isAbsolute(selection)) throw new JotError('INVALID_INPUT', '恢复目录必须是完整路径')
   const selected = path.resolve(selection), selectedInfo = await fs.lstat(selected)
@@ -158,18 +182,10 @@ export async function restoreBackup(snapshot: CloudSnapshot, store: CloudObjectS
   const parent = path.dirname(destination), stage = await fs.mkdtemp(path.join(parent, 'restore-')), vault = path.join(stage, 'vault')
   try {
     await fs.mkdir(vault)
-    for (const name of snapshot.directories) { signal.throwIfAborted(); await fs.mkdir(resolveInVault(vault, name), { recursive: true }) }
     for (const file of snapshot.files) {
-      signal.throwIfAborted()
       if (excludedCloudPath(file.path) && file.path.toLowerCase() !== '.jot/state.db') throw new JotError('INVALID_INPUT', '备份清单含不允许恢复的运行文件')
-      const target = resolveInVault(vault, file.path)
-      await fs.mkdir(path.dirname(target), { recursive: true })
-      await store.download('objects/' + file.sha256, target, file.size, signal, loaded => progress('downloading', file, loaded))
-      progress('downloading', file)
     }
-    progress('verifying')
-    const checked = await processFiles(snapshot.files.map(file => ({ path: file.path, source: resolveInVault(vault, file.path), root: vault })), signal)
-    for (let index = 0; index < checked.length; index++) if (checked[index]!.sha256 !== snapshot.files[index]!.sha256 || checked[index]!.size !== snapshot.files[index]!.size) throw new JotError('IO_ERROR', '恢复文件校验失败：' + checked[index]!.path)
+    await downloadCloudFiles(snapshot.files, snapshot.directories, vault, store, signal, progress, file => backupObjectKey(snapshot, file))
     const configFile = path.join(vault, '.jot/config.json')
     const config = JSON.parse(await fs.readFile(configFile, 'utf8')) as { version?: number; vaultId?: string }
     if (config.version !== VAULT_FORMAT_VERSION) throw new JotError('UNSUPPORTED_FORMAT', '恢复库的存储格式不兼容')

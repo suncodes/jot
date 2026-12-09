@@ -1,7 +1,8 @@
 import { modelCatalogInput, modelDiscoveryInput, modelId, reasoningEffort } from '../settings/model-schema'
 import { MODEL_PROTOCOLS } from '@shared/model-protocol'
 import { z, type ZodType } from 'zod'
-import { cloudHistoryQuery, cloudRestoreInput, cloudSettingsInput } from '../cloud/schema'
+import { cloudBackupDeleteInput, cloudHistoryQuery, cloudRestoreInput, cloudRetentionConfirmation, cloudRetentionInput, cloudSettingsInput } from '../cloud/schema'
+import { cloudJoinInput, cloudJoinLookup, cloudShareInput, cloudSyncResolutionInput } from '../cloud/sync-schema'
 import { MODEL_BUDGET_BOUNDS } from '@shared/model-budget'
 import { COMMAND_IDENTIFIER, EXTENSION_IDENTIFIER } from '@shared/commands'
 import { appExtensionId, appExtensionImportRequest, appExtensionProfileInput, profileShortcutInput, noteTemplate, shortcutConfiguration, templatePath, workReportOptions } from '../extensions/schema'
@@ -54,11 +55,27 @@ const assistantContext = z.object({ agentId: z.string().min(1), modelId: modelId
 export const argSchemas: Record<Channel, ZodType> = {
   'cloud:status': none,
   'cloud:configure': cloudSettingsInput,
+  'cloud:syncPublish': none,
+  'cloud:syncShare': cloudShareInput,
+  'cloud:syncInvite': cloudShareInput,
+  'cloud:syncFindJoin': cloudJoinLookup,
+  'cloud:syncJoin': cloudJoinInput,
+  'cloud:syncPreview': none,
+  'cloud:syncRun': none,
+  'cloud:syncEnable': z.object({ enabled: z.boolean() }).strict(),
+  'cloud:syncDisconnect': none,
+  'cloud:syncResolve': cloudSyncResolutionInput,
+  'cloud:applyReady': z.object({ id: z.string().uuid(), ready: z.boolean() }).strict(),
   'cloud:test': none,
   'cloud:run': none,
   'cloud:cancel': none,
   'cloud:networkOnline': none,
   'cloud:history': cloudHistoryQuery,
+  'cloud:backupLibraries': none,
+  'cloud:backupDelete': cloudBackupDeleteInput,
+  'cloud:backupEnable': z.object({ enabled: z.boolean() }).strict(),
+  'cloud:retentionPreview': cloudRetentionInput,
+  'cloud:retentionConfirm': cloudRetentionConfirmation,
   'cloud:restore': cloudRestoreInput,
   'cloud:pickDirectory': none,
   'activity:status': none,

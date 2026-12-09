@@ -189,8 +189,11 @@ export class Core {
       discovery: opts.activityDiscovery, traceEnv: opts.activityTraceEnv, now: () => this.now(),
       changed: () => opts.emit('activity:changed', null), mutate: operation => this.mutate(operation),
     })
-    this.cloud = new CloudService({ userDataDir: opts.userDataDir, secrets: opts.secrets, state: this.state,
-      appVersion: opts.appVersion, storeFactory: opts.cloudStoreFactory, emit: status => opts.emit('cloud:changed', status) })
+    this.cloud = new CloudService({ userDataDir: opts.userDataDir, secrets: opts.secrets, state: this.state, now: () => this.now().getTime(),
+      appVersion: opts.appVersion, storeFactory: opts.cloudStoreFactory, emit: status => opts.emit('cloud:changed', status),
+      requestApply: id => opts.emit('cloud:prepareApply', { id }), releaseApply: id => opts.emit('cloud:applyFinished', { id }),
+      mutate: operation => this.mutate(operation),
+      changed: paths => this.mutate(async () => { await this.applyChanges(paths.map(path => ({ path, kind: 'change' as const })), true) }) })
     this.jobs.register('activity-summary', (payload, ctx) =>
       this.activity.summarize(String(payload.path), payload.force === true, ctx.signal, ctx.recordExecution))
     this.extensions = new AppExtensionManager(this, opts.bundledAppExtensionRoot ?? path.resolve(import.meta.dirname, '../../resources/app-extensions'),
@@ -237,6 +240,31 @@ export class Core {
       catch (error) {
         if (this.vault.isOpen && this.index.isOpen) await this.extensions.reload()
         throw error
+      }
+    }).finally(() => this.opts.emit('extensions:changed', null))
+  }
+
+  joinCloudVault(input: import('@shared/cloud').CloudJoinInput): Promise<import('@shared/cloud').CloudJoinResult> {
+    return this.commands.changeVault(async () => {
+      const source = this.vault.path
+      let prepared: Awaited<ReturnType<CloudService['prepareJoin']>> | undefined
+      try {
+        prepared = await this.cloud.prepareJoin(input)
+        await this.disposeCurrentVault(true)
+        const joined = await prepared.install()
+        await this.attachVault(joined.path, false)
+        return joined
+      } catch (error) {
+        if (!prepared) {
+          await this.extensions.reload()
+          throw error
+        }
+        await prepared.rollback()
+        try { await this.attachVault(source, false) }
+        catch (problem) { throw new JotError('IO_ERROR', '原笔记库无法重新打开：' + (problem as Error).message) }
+        throw error
+      } finally {
+        await prepared?.cleanup().catch(error => console.warn('[cloud]', (error as Error).message))
       }
     }).finally(() => this.opts.emit('extensions:changed', null))
   }
@@ -408,7 +436,7 @@ export class Core {
   }
 
   /** 监听只更新查询缓存，自动 AI 任务由明确的捕获／导入入口安排。 */
-  private async applyChanges(changes: VaultChange[]): Promise<{ indexed: number; removed: number }> {
+  private async applyChanges(changes: VaultChange[], force = false): Promise<{ indexed: number; removed: number }> {
     if (!this.vault.isOpen || !this.index.isOpen) return { indexed: 0, removed: 0 }
     const affected = [...new Set(changes.map(change => ownerPath(change.path)))].filter(rel => !isInTemplates(rel))
     const paths = new Set<string>()
@@ -430,7 +458,7 @@ export class Core {
         continue
       }
       const properties = await fs.promises.stat(this.vault.abs(sidecarPath(rel))).catch(() => null)
-      if (!this.index.needsUpdate(rel, stat.mtimeMs, stat.size, properties ? { mtimeMs: properties.mtimeMs, size: properties.size } : null)) continue
+      if (!force && !this.index.needsUpdate(rel, stat.mtimeMs, stat.size, properties ? { mtimeMs: properties.mtimeMs, size: properties.size } : null)) continue
       const meta = await this.indexFile(rel)
       if (meta) { indexed++; this.opts.emit('doc:updated', this.decorate(meta)) }
     }

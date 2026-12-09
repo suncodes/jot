@@ -9,7 +9,7 @@ import type { AssistantContext, RunRecord } from './assistant'
 import type { ConversationExportFormat } from './conversation-export'
 import type { CompactionThreshold, ResolvedModelBudget } from './model-budget'
 import type { ActivitySettings, ActivityStatus } from './activity'
-import type { CloudHistoryPage, CloudHistoryQuery, CloudRestoreInput, CloudSettingsInput, CloudStatus } from './cloud'
+import type { CloudBackupDeleteInput, CloudBackupLibrary, CloudHistoryPage, CloudHistoryQuery, CloudJoinInput, CloudJoinLookup, CloudJoinPreview, CloudJoinResult, CloudRestoreInput, CloudRetentionPreview, CloudSettingsInput, CloudShareInput, CloudStatus, CloudSyncResolutionInput } from './cloud'
 // IPC 契约：通道名、参数类型、返回类型。见 docs/architecture.md。
 // 新增通道时：在这里加类型，在 electron/ipc/schemas.ts 加参数校验，在 electron/ipc/handlers.ts 里实现。
 
@@ -28,8 +28,24 @@ export interface IpcContract {
   'cloud:cancel': { args: void; result: CloudStatus }
   'cloud:networkOnline': { args: void; result: void }
   'cloud:history': { args: CloudHistoryQuery; result: CloudHistoryPage }
+  'cloud:backupLibraries': { args: void; result: CloudBackupLibrary[] }
+  'cloud:backupDelete': { args: CloudBackupDeleteInput; result: CloudStatus }
+  'cloud:backupEnable': { args: { enabled: boolean }; result: CloudStatus }
+  'cloud:retentionPreview': { args: { days: number }; result: CloudRetentionPreview }
+  'cloud:retentionConfirm': { args: { token: string }; result: CloudStatus }
   'cloud:restore': { args: CloudRestoreInput; result: CloudStatus }
   'cloud:pickDirectory': { args: void; result: string | null }
+  'cloud:syncPublish': { args: void; result: CloudStatus }
+  'cloud:syncShare': { args: CloudShareInput; result: CloudStatus }
+  'cloud:syncInvite': { args: CloudShareInput; result: string }
+  'cloud:syncFindJoin': { args: CloudJoinLookup; result: CloudJoinPreview }
+  'cloud:syncJoin': { args: CloudJoinInput; result: CloudJoinResult }
+  'cloud:syncPreview': { args: void; result: CloudStatus }
+  'cloud:syncRun': { args: void; result: CloudStatus }
+  'cloud:syncEnable': { args: { enabled: boolean }; result: CloudStatus }
+  'cloud:syncDisconnect': { args: void; result: CloudStatus }
+  'cloud:syncResolve': { args: CloudSyncResolutionInput; result: CloudStatus }
+  'cloud:applyReady': { args: { id: string; ready: boolean }; result: void }
   'activity:status': { args: void; result: ActivityStatus }
   'activity:refresh': { args: { distribution?: string }; result: ActivityStatus }
   'activity:set': { args: Partial<ActivitySettings>; result: ActivityStatus }
@@ -194,6 +210,8 @@ export type Ret<K extends Channel> = IpcContract[K]['result']
 
 /** 主进程推送给界面的事件 */
 export interface EventContract {
+  'cloud:prepareApply': { id: string }
+  'cloud:applyFinished': { id: string }
   'cloud:changed': CloudStatus
   'activity:changed': null
   'library:pinsChanged': null
@@ -219,6 +237,9 @@ export type EventName = keyof EventContract
 
 export const CHANNELS: readonly Channel[] = [
   'cloud:status', 'cloud:configure', 'cloud:test', 'cloud:run', 'cloud:cancel', 'cloud:networkOnline', 'cloud:history', 'cloud:restore', 'cloud:pickDirectory',
+  'cloud:backupLibraries', 'cloud:backupDelete', 'cloud:backupEnable', 'cloud:retentionPreview', 'cloud:retentionConfirm',
+  'cloud:syncPublish', 'cloud:syncShare', 'cloud:syncInvite', 'cloud:syncFindJoin', 'cloud:syncJoin', 'cloud:syncPreview',
+  'cloud:syncRun', 'cloud:syncEnable', 'cloud:syncDisconnect', 'cloud:syncResolve', 'cloud:applyReady',
   'activity:status', 'activity:refresh', 'activity:set', 'activity:setRepository', 'activity:run', 'activity:summarize', 'activity:pickTraceDirectory',
   'library:pins', 'library:setPinned', 'library:reorderPin',
   'commands:list', 'commands:execute', 'extensions:configuration', 'extensions:catalog', 'extensions:previewImport', 'extensions:confirmImport', 'extensions:cancelImport', 'extensions:setEnabled', 'extensions:saveProfile', 'extensions:removeProfile', 'extensions:uninstall', 'extensions:readTemplate', 'extensions:copyTemplate', 'extensions:previewDateNote', 'extensions:previewWorkReport', 'shortcuts:get', 'shortcuts:set',
@@ -243,7 +264,7 @@ export const CHANNELS: readonly Channel[] = [
   'settings:get', 'settings:set', 'settings:discoverModels', 'settings:testModel', 'settings:modelBudget', 'settings:reasoning',
 ]
 
-export const EVENTS: readonly EventName[] = ['cloud:changed', 'activity:changed', 'library:pinsChanged', 'commands:changed', 'extensions:changed', 'storage:changed', 'vault:changed', 'doc:updated', 'inbox:count', 'jobs:updated', 'files:changed', 'agent:event', 'agent:changed', 'taxonomy:changed', 'settings:changed', 'capabilities:changed', 'model:status', 'capture:shown', 'hotkey:conflict']
+export const EVENTS: readonly EventName[] = ['cloud:changed', 'cloud:prepareApply', 'cloud:applyFinished', 'activity:changed', 'library:pinsChanged', 'commands:changed', 'extensions:changed', 'storage:changed', 'vault:changed', 'doc:updated', 'inbox:count', 'jobs:updated', 'files:changed', 'agent:event', 'agent:changed', 'taxonomy:changed', 'settings:changed', 'capabilities:changed', 'model:status', 'capture:shown', 'hotkey:conflict']
 
 /** 预加载脚本暴露给界面的接口（window.jot） */
 export interface JotBridge {

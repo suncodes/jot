@@ -3,7 +3,7 @@ import { Columns2, Eye, Pencil, Search } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, watchEffect } from 'vue'
 import type { Doc } from '@shared/types'
 import { call, invoke, on } from '@/api'
-import { registerPendingEditor } from '@/utils/pendingEdits'
+import { contentApplyLocked, registerPendingEditor } from '@/utils/pendingEdits'
 import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import AppDialog from '@/components/AppDialog.vue'
 import DocumentToolbar from '@/components/DocumentToolbar.vue'
@@ -287,7 +287,7 @@ defineExpose({ dirty, flush: save })
       <div v-if="!embedded" class="document-heading">
         <span class="type-badge" :class="doc.type === 'idea' || doc.type === 'log' ? 'type-record' : 'type-note'">{{ t.docTypes[doc.type] }}</span>
         <div class="document-title-row">
-          <input v-if="editing && doc.type === 'note'" v-model="title" class="document-title" type="text" data-testid="doc-title" :aria-label="t.library.noteTitle" @change="saveTitle" @keydown.enter="($event.target as HTMLInputElement).blur()" />
+          <input v-if="editing && doc.type === 'note'" v-model="title" class="document-title" type="text" data-testid="doc-title" :disabled="contentApplyLocked" :aria-label="t.library.noteTitle" @change="saveTitle" @keydown.enter="($event.target as HTMLInputElement).blur()" />
           <h1 v-else>{{ doc.title }}</h1>
           <PropertyButton v-if="hasProperties" v-model="propertiesOpen" :doc :panel-id="propertiesId" />
         </div>
@@ -313,7 +313,7 @@ defineExpose({ dirty, flush: save })
         <button data-testid="doc-open-external" @click="call('doc:openExternal', { path: doc.path })">{{ t.editor.openExternal }}</button>
       </div>
       <div v-else class="panes" :class="{ split: editing && splitPreview && isMarkdown && !readOnly }">
-        <MarkdownEditor v-if="editing || !isMarkdown || readOnly" ref="editor" v-model="text" class="pane" :plain="!isMarkdown || readOnly" :read-only="readOnly" data-find-target />
+        <MarkdownEditor v-if="editing || !isMarkdown || readOnly" ref="editor" v-model="text" class="pane" :plain="!isMarkdown || readOnly" :read-only="readOnly || contentApplyLocked" data-find-target />
         <div v-if="isMarkdown && !readOnly && (!editing || splitPreview)" class="pane preview-pane" :class="{ clickable: !editing }">
           <!-- eslint-disable-next-line vue/no-v-html -- 内容经过 DOMPurify 过滤 -->
           <div ref="preview" class="markdown selectable" tabindex="0" :data-text-edit="!editing ? '' : undefined" :data-find-target="!editing ? '' : undefined" data-testid="doc-preview" :data-markdown="text" @jot:edit.stop="enterEdit" @click="!editing ? onPreviewClick($event) : null" v-html="html" />

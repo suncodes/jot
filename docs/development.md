@@ -29,6 +29,10 @@ pnpm dev
 | `pnpm exec vitest run tests/unit/cloud-incremental.test.ts` | 增量读取／暂存次数、属性补漏、缓存恢复、数据库写入检测与在途事件 |
 | `pnpm test:chrome cloud-backup.chrome.spec.ts` | 显式 Chrome 验证云配置、后台备份、历史恢复及保存保护 |
 | `pnpm test:cloud-live` | 明确授权后，用已配置 S3 的隔离前缀验证真实大附件、增量和恢复；会产生网络流量 |
+| `pnpm exec vitest run tests/unit/cloud-conditional.test.ts tests/unit/cloud-sync-plan.test.ts tests/unit/cloud-sync.test.ts` | 条件兼容、三方比较、双设备收敛、删除、冲突、取消和逐项恢复 |
+| `pnpm exec vitest run tests/unit/cloud-onboarding.test.ts` | 自动发现、按名称选择、预览确认、独立开关与连接状态 |
+| `pnpm test:chrome cloud-sync.chrome.spec.ts cloud-backup.chrome.spec.ts` | 显式 Chrome 验证首次关联、预览、草稿保护、冲突副本及旧响应排序 |
+| `pnpm test:cloud-sync-live` | 授权后的真实 S3 条件竞争和双设备 64／256 MiB 同步、冲突、删除及清理 |
 | `pnpm build` | 主进程、预加载和界面构建 |
 | `pnpm exec playwright test --config playwright.packed.config.ts open-source-release.spec.ts` | 现有发行包的隔离冒烟 |
 | `pnpm app:dist` | Windows x64 安装器及 win-unpacked |
