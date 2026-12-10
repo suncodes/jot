@@ -12,6 +12,8 @@ import type { StateStore } from '../state/state'
 export interface JobContext {
   jobId: string
   signal: AbortSignal
+  checkpoint?: unknown
+  saveCheckpoint: (checkpoint: unknown) => void
   recordExecution: (execution: AiExecution) => void
 }
 export type JobHandler = (payload: Record<string, unknown>, ctx: JobContext) => Promise<void | string>
@@ -25,6 +27,15 @@ interface JobRow {
 const RETRY_MS = [15_000, 60_000, 300_000]
 /** 模型不可用时的重试间隔，不计入失败次数 */
 const MODEL_WAIT_MS = [30_000, 60_000, 120_000, 300_000]
+
+// 同一份活动记录优先续跑已保存进度的任务，避免后续任务重新分析这一批材料。
+const RUNNABLE = `state IN ('queued', 'waiting-model') AND (
+  type <> 'activity-summary' OR json_type(payload, '$.checkpoint') = 'object' OR NOT EXISTS (
+    SELECT 1 FROM jobs previous WHERE previous.type = 'activity-summary'
+    AND previous.dedupe_key = jobs.dedupe_key AND previous.state IN ('queued', 'waiting-model')
+    AND json_type(previous.payload, '$.checkpoint') = 'object'
+  )
+)`
 
 const toInfo = (r: JobRow): JobInfo => ({
   jobId: r.id, type: r.type, target: r.target ?? undefined, state: r.state, attempts: r.attempts,
@@ -119,8 +130,9 @@ export class JobQueue {
         .get(opts.dedupeKey, opts.afterRunning ? 1 : 0) as Pick<JobRow, 'id' | 'payload'> | undefined
       if (existing) {
         if (opts.afterRunning && payload.force === true) {
+          const { checkpoint: _checkpoint, ...previous } = JSON.parse(existing.payload)
           this.db.prepare('UPDATE jobs SET payload = ? WHERE id = ?')
-            .run(JSON.stringify({ ...JSON.parse(existing.payload), ...payload }), existing.id)
+            .run(JSON.stringify({ ...previous, ...payload }), existing.id)
         }
         return existing.id
       }
@@ -164,8 +176,11 @@ export class JobQueue {
 
   private set(id: string, fields: Partial<Pick<JobRow, 'state' | 'attempts' | 'model_waits' | 'next_run_at' | 'error'>>): void {
     const keys = Object.keys(fields) as (keyof typeof fields)[]
-    this.db.prepare(`UPDATE jobs SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => fields[k] ?? null), this.now(), id)
-    if (fields.state === 'done' || fields.state === 'cancelled') this.pruneFinished()
+    const finished = fields.state === 'done' || fields.state === 'cancelled'
+    const updates = keys.map(k => `${k} = ?`)
+    if (finished) updates.push("payload = json_remove(payload, '$.checkpoint')")
+    this.db.prepare(`UPDATE jobs SET ${updates.join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map(k => fields[k] ?? null), this.now(), id)
+    if (finished) this.pruneFinished()
     this.changed(id)
   }
 
@@ -228,7 +243,7 @@ export class JobQueue {
   }
 
   private due(): JobRow | undefined {
-    return this.db.prepare("SELECT * FROM jobs WHERE state IN ('queued', 'waiting-model') AND next_run_at <= ? ORDER BY next_run_at, created_at LIMIT 1").get(this.now()) as JobRow | undefined
+    return this.db.prepare(`SELECT * FROM jobs WHERE ${RUNNABLE} AND next_run_at <= ? ORDER BY next_run_at, created_at LIMIT 1`).get(this.now()) as JobRow | undefined
   }
 
   /** 安排下一次执行：有到期的任务就马上跑，否则等到最近的一个到期 */
@@ -240,7 +255,7 @@ export class JobQueue {
       this.loop = this.loop.then(() => this.drain(true)).catch((e) => console.error('[jobs] 执行出错：', e))
       return
     }
-    const next = this.db.prepare("SELECT MIN(next_run_at) t FROM jobs WHERE state IN ('queued', 'waiting-model')").get() as { t: number | null }
+    const next = this.db.prepare(`SELECT MIN(next_run_at) t FROM jobs WHERE ${RUNNABLE}`).get() as { t: number | null }
     if (next.t !== null) this.timer = setTimeout(() => this.schedule(), Math.min(Math.max(next.t - this.now(), 50), 600_000))
   }
 
@@ -275,13 +290,19 @@ export class JobQueue {
     this.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id)
     this.set(job.id, { state: 'running' })
     try {
-      const note = await handler(JSON.parse(job.payload) as Record<string, unknown>, { jobId: job.id, signal: abort.signal, recordExecution: execution => {
-        if (abort.signal.aborted || !this.state.isOpen || this.running?.id !== job.id) return
+      const updatePayload = (fields: Record<string, unknown>): boolean => {
+        if (abort.signal.aborted || !this.state.isOpen || this.running?.id !== job.id) return false
         const current = this.get(job.id)
-        if (current?.state !== 'running') return
-        this.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(current.payload), execution }), job.id)
-        this.changed(job.id)
-      } })
+        if (current?.state !== 'running') return false
+        this.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(current.payload), ...fields }), job.id)
+        return true
+      }
+      const { checkpoint, ...input } = payload
+      const note = await handler(input, {
+        jobId: job.id, signal: abort.signal, checkpoint,
+        saveCheckpoint: checkpoint => { updatePayload({ checkpoint }) },
+        recordExecution: execution => { if (updatePayload({ execution })) this.changed(job.id) },
+      })
       const current = this.get(job.id)
       if (current?.state === 'running') {
         if (typeof note === 'string') this.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(current.payload), resultNote: note.slice(0, 1000) }), job.id)

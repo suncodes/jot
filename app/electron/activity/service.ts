@@ -2,9 +2,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { DEFAULT_ACTIVITY_SETTINGS, type ActivitySettings, type ActivityStatus, type ActivityTraceStatus } from '@shared/activity'
 import { JotError } from '@shared/result'
-import type { AiExecution } from '@shared/types'
 import type { AiExecutor } from '../agent/executor'
-import type { JobQueue } from '../jobs/queue'
+import type { JobContext, JobQueue } from '../jobs/queue'
 import type { IndexService } from '../index/index'
 import { readJson, writeFileAtomic, writeJson } from '../util/fs'
 import { localDay, localIso } from '../util/time'
@@ -13,7 +12,7 @@ import { activityDocuments, activityMaterial, activityPath, canWriteActivitySumm
 import { activityGit, collectRepository, discoverRepository, gitWorktreeKey } from './git'
 import { collectSessions, readCollectedSession, type SessionReadPosition } from './sessions'
 import { discoverSources, listDistributions, type ActivityDiscoveryOptions } from './sources'
-import { summarizeActivity } from './summary'
+import { activitySummaryCheckpoint, activitySummaryError, summarizeActivity } from './summary'
 import { activityError, activityId, environmentPath } from './system'
 import { ActivityTrace } from './trace'
 import type { ActivityEvent, ActivityRepository, ActivitySessionReference, ActivitySource, ActivityState } from './types'
@@ -357,16 +356,25 @@ export class ActivityService {
     return { count: docs.length }
   }
 
-  async summarize(target: string, force: boolean, signal: AbortSignal, onExecution: (execution: AiExecution) => void): Promise<string> {
+  async summarize(target: string, force: boolean, ctx: JobContext): Promise<string> {
     this.assertOpen()
+    const { signal } = ctx
     const settings = this.state.settings
     if (!settings.enabled || !settings.summary) return '活动摘要已停用'
     const document = await readActivity(this.deps.vault, target)
     if (!document) return '活动记录已不存在'
     const edited = '活动材料或摘要已被修改，已保留现有内容'
     if (!canWriteActivitySummary(document)) return edited
-    const material = activityMaterial(document, force)
-    if (!material.text) return '没有新的活动材料'
+    const latest = activityMaterial(document, force)
+    const saved = activitySummaryCheckpoint.safeParse(ctx.checkpoint).data
+    const savedMaterial = saved && (saved.through === latest.through ? latest : activityMaterial(document, force, saved.through))
+    const materialKey = (material: ReturnType<typeof activityMaterial>) =>
+      activityId(material.through ?? '', material.text, material.previous ?? '', String(settings.includeDiff), String(force))
+    const resume = saved && savedMaterial?.through === saved.through && materialKey(savedMaterial) === saved.materialKey
+    const material = resume ? savedMaterial : latest
+    if (!material?.text || !material.through) return '没有新的活动材料'
+    const batchThrough = material.through
+    const batchKey = resume ? saved.materialKey : materialKey(material)
     let input = prioritizeActivityMaterial(material.text)
     if (!input) {
       if (material.previous) return '本轮只新增模型用量'
@@ -390,8 +398,11 @@ export class ActivityService {
         remaining -= diff.length
       }
     }
-    const task = await this.deps.executor.prepare('activity-summary', signal, onExecution, settings.modelId ?? undefined)
-    const result = await summarizeActivity(task, input, material.previous)
+    const task = await this.deps.executor.prepare('activity-summary', signal, ctx.recordExecution, settings.modelId ?? undefined, {
+      checkpoint: resume ? saved.analysis : undefined,
+      save: analysis => ctx.saveCheckpoint({ through: batchThrough, materialKey: batchKey, analysis }),
+    })
+    const result = await summarizeActivity(task, input, material.previous).catch(error => { throw activitySummaryError(error) })
     signal.throwIfAborted()
     const written = await this.deps.mutate(async () => {
       signal.throwIfAborted()
@@ -406,10 +417,11 @@ export class ActivityService {
       const coverage = result.coverage
       const note = coverage.processed < coverage.total ? '\n\n已处理 ' + coverage.processed + ' / ' + coverage.total + ' 字符。' : ''
       const previousThrough = document.properties?.activity_summary_through
-      const through = coverage.processed === coverage.total ? material.through
+      const through = coverage.processed === coverage.total ? batchThrough
         : material.previous && typeof previousThrough === 'string' ? previousThrough : undefined
       await writeActivitySummary(this.deps.vault, current, result.value.summary + note, result.value.tags,
         [task.execution.modelUse?.channelName, task.execution.model].filter(Boolean).join(' / '), through)
+      if (batchThrough !== latest.through) this.queueSummary(target)
       return true
     })
     return written ? '活动摘要已保存' : edited

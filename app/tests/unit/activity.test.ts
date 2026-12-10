@@ -4,9 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { ACTIVITY_DIRECTORY } from '@shared/activity'
+import { JotError } from '@shared/result'
 import { Core } from '../../electron/core'
 import { collectSessions } from '../../electron/activity/sessions'
 import { activityPath, activityReportMaterial, writeFacts } from '../../electron/activity/documents'
+import { activitySummaryError } from '../../electron/activity/summary'
 import { activityId } from '../../electron/activity/system'
 import type { ActivitySource } from '../../electron/activity/types'
 import { localDay } from '../../electron/util/time'
@@ -295,6 +297,67 @@ describe('活动记录', () => {
     expect(saved.properties?.activity_summary_through).toBe(events.at(-1)?.key)
     expect(app.jobs.latestByKey(key)).toMatchObject({ state: 'done' })
   }, 30_000)
+
+  test('活动摘要重启续跑已失败的分段，并继续处理等待期间追加的材料', async () => {
+    const base = fixture('summary-resume')
+    const savedEvidence = '首段提取结果'
+    const fake = await startFakeLlm((_request, index) => index === 1
+      ? { status: 503, body: '{"error":{"message":"Service temporarily unavailable"}}', headers: { 'x-should-retry': 'false' } }
+      : JSON.stringify({ items: [savedEvidence] }))
+    models.push(fake)
+    let app = await openApp(base, fake)
+    await app.activity.set({ enabled: true, git: false, summary: true })
+    const date = localDay(now)
+    const target = activityPath(date)
+    const events = Array.from({ length: 60 }, (_, index) => ({
+      key: activityId('resume', String(index)), at: textAt(-60_000 + index), cli: 'Codex' as const,
+      description: '会话结论 · ' + '待分析线索'.repeat(130) + '事件编号 ' + index,
+    }))
+    await writeFacts(app.vault, target, date, events)
+    const dedupeKey = 'activity-summary:' + target
+    const jobId = app.jobs.enqueue('activity-summary', { path: target, force: false }, { target, dedupeKey })
+    await app.quiesce()
+    expect(app.jobs.info(jobId)).toMatchObject({ state: 'waiting-model', attempts: 0 })
+    expect(fake.requests).toHaveLength(2)
+    const [firstStep, failedStep] = fake.requests.map(request => JSON.stringify(request.messages.at(-1)?.content))
+
+    const appended = '等待期间的新活动证据'
+    const appendedKey = activityId('appended')
+    await writeFacts(app.vault, target, date, [{ key: appendedKey, at: textAt(), cli: 'Codex', description: appended }])
+    await app.dispose()
+    apps.splice(apps.indexOf(app), 1)
+    fake.setResponder(request => {
+      if (String(request.messages[0]?.content).includes('{"items"')) return JSON.stringify({ items: ['续跑的分段结果'] })
+      const input = JSON.stringify(request.messages)
+      return JSON.stringify({ summary: input.includes(appended) ? '已经纳入追加的证据' : '已汇总原批次', tags: [] })
+    })
+    app = await openApp(base, fake)
+    app.jobs.kick()
+    await app.quiesce()
+
+    const resumed = fake.requests.slice(2)
+    const resumedSteps = resumed.map(request => JSON.stringify(request.messages.at(-1)?.content))
+    expect(resumedSteps[0]).toBe(failedStep)
+    expect(resumedSteps).not.toContain(firstStep)
+    expect(resumed.some(request => JSON.stringify(request.messages).includes(savedEvidence))).toBe(true)
+    expect(JSON.stringify(resumed.at(-1)?.messages)).toContain(appended)
+    expect(JSON.stringify(resumed.at(-1)?.messages)).toContain('已汇总原批次')
+    expect(app.jobs.info(jobId).state).toBe('done')
+    const saved = await app.vault.read({ path: target })
+    expect(saved.properties?.activity_summary_through).toBe(appendedKey)
+    expect(saved.body).toContain('已经纳入追加的证据')
+    const finished = app.state.raw.prepare('SELECT payload FROM jobs WHERE id=?').get(jobId) as { payload: string }
+    expect(JSON.parse(finished.payload)).not.toHaveProperty('checkpoint')
+  }, 30_000)
+
+  test('活动摘要按模型错误的原因决定等待、有限重试或失败', () => {
+    const transient = new JotError('LLM_UNAVAILABLE', '503 Service temporarily unavailable')
+    expect(activitySummaryError(transient)).toBe(transient)
+    const unknown = new JotError('LLM_UNAVAILABLE', 'UPSTREAM_HTTP_STATUS: Upstream request failed after synthetic prefix')
+    expect(activitySummaryError(unknown)).toMatchObject({ message: unknown.message, cause: unknown })
+    expect(activitySummaryError(unknown)).not.toBeInstanceOf(JotError)
+    expect(activitySummaryError(new JotError('LLM_UNAVAILABLE', '401 invalid_api_key'))).toMatchObject({ code: 'INVALID_INPUT' })
+  })
 
   test('两轮采集把进行中的微调更新为可核对的成果，摘要在途时仍能跟进', async () => {
     const base = fixture('incremental-evidence')

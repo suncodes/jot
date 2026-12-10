@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { ZodError, ZodType } from 'zod'
 import type { AgentSession } from '@earendil-works/pi-coding-agent'
 import type { AiExecution } from '@shared/types'
@@ -21,11 +22,44 @@ export interface MaterialCoverage { processed: number; total: number; unit: 'cha
 export interface MaterialResult<T> { value: T; coverage: MaterialCoverage }
 export const TASK_LIMITS = { segments: 32, requests: 64, reductions: 4, termBatches: 8 } as const
 
+interface AiTaskCheckpoint {
+  key: string
+  results: Record<string, unknown>
+}
+
+interface AiTaskResume {
+  checkpoint: unknown
+  save: (checkpoint: AiTaskCheckpoint) => void
+}
+
+interface AiTaskSteps {
+  read: (key: string) => unknown
+  record: (key: string, value: unknown) => void
+}
+
+const checkpointKey = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+
+function resumeSteps(key: string, resume: AiTaskResume): AiTaskSteps {
+  const saved = resume.checkpoint as Partial<AiTaskCheckpoint> | null | undefined
+  const entries = saved?.key === key && saved.results && typeof saved.results === 'object' ? Object.entries(saved.results) : []
+  const results = new Map(entries.slice(-TASK_LIMITS.requests))
+  return {
+    read: step => results.get(step),
+    record(step, value) {
+      results.delete(step)
+      results.set(step, value)
+      if (results.size > TASK_LIMITS.requests) results.delete(results.keys().next().value!)
+      resume.save({ key, results: Object.fromEntries(results) })
+    },
+  }
+}
+
 /** 同一后台任务固定模型、技能和资源；各段使用独立短会话，避免历史越积越长。 */
 export class AiTask {
   private requests = 0
   constructor(private readonly executor: AiExecutor, private readonly options: PiSessionOptions,
-    private readonly limits: ModelLimits, private readonly signal: AbortSignal | undefined, readonly execution: AiExecution) {}
+    private readonly limits: ModelLimits, private readonly signal: AbortSignal | undefined, readonly execution: AiExecution,
+    private readonly steps?: AiTaskSteps) {}
 
   check(): void { if (this.signal?.aborted) throw new JotError('CANCELLED', '任务已取消') }
 
@@ -42,6 +76,9 @@ export class AiTask {
     repairPrompt?: (issues: ZodError['issues']) => string | undefined): Promise<T> {
     this.check()
     if (++this.requests > TASK_LIMITS.requests) throw new JotError('LLM_CONTEXT_LIMIT', '本次任务已达到分段请求上限，请缩小材料范围后重试。')
+    const step = this.steps ? checkpointKey(contract, input) : undefined
+    const saved = step ? schema.safeParse(this.steps?.read(step)) : undefined
+    if (saved?.success) return saved.data
     const session = await this.executor.session({ ...this.options, systemPrompt: this.options.systemPrompt + '\n\n返回格式（程序校验）：\n' + contract })
     try {
       let problem = ''
@@ -57,15 +94,24 @@ export class AiTask {
           throw reasoningFailure(message, this.execution.reasoning?.requested)
         }
         if (last.stopReason === 'length') throw new JotError('LLM_BAD_OUTPUT', '模型输出达到上限，未得到完整结果，请减少材料或调整推理档位。')
+        let parsed: ReturnType<ZodType<T>['safeParse']>
         try {
-          const parsed = schema.safeParse(extractJson(session.getLastAssistantText() ?? ''))
-          if (parsed.success) return parsed.data
-          problem = parsed.error.issues.map(issue => issue.path.join('.') + '：' + issue.message).join('；')
-          const outputTooLong = parsed.error.issues.some(issue => issue.code === 'too_big')
-          repair = repairPrompt?.(parsed.error.issues) ?? (outputTooLong
-            ? '上一份输出未通过结构校验：' + problem + '。缩减超限字段以符合限制，只返回完整 JSON 对象。'
-            : undefined)
-        } catch (error) { problem = (error as Error).message }
+          parsed = schema.safeParse(extractJson(session.getLastAssistantText() ?? ''))
+          if (!parsed.success) {
+            problem = parsed.error.issues.map(issue => issue.path.join('.') + '：' + issue.message).join('；')
+            const outputTooLong = parsed.error.issues.some(issue => issue.code === 'too_big')
+            repair = repairPrompt?.(parsed.error.issues) ?? (outputTooLong
+              ? '上一份输出未通过结构校验：' + problem + '。缩减超限字段以符合限制，只返回完整 JSON 对象。'
+              : undefined)
+          }
+        } catch (error) {
+          problem = (error as Error).message
+          continue
+        }
+        if (parsed.success) {
+          if (step) this.steps?.record(step, parsed.data)
+          return parsed.data
+        }
       }
       throw new JotError('LLM_BAD_OUTPUT', '模型两次返回的结构均不符合要求：' + problem)
     } finally { session.dispose() }
@@ -137,7 +183,7 @@ export class AiExecutor {
     private readonly mutate: <T>(operation: () => Promise<T>) => Promise<T>) {}
   session(options: PiSessionOptions): Promise<AgentSession> { return this.pi.createSession(options) }
 
-  async prepare(task: AiTaskKind, signal?: AbortSignal, onExecution?: (value: AiExecution) => void, modelId?: string): Promise<AiTask> {
+  async prepare(task: AiTaskKind, signal?: AbortSignal, onExecution?: (value: AiExecution) => void, modelId?: string, resume?: AiTaskResume): Promise<AiTask> {
     if (signal?.aborted) throw new JotError('CANCELLED', '任务已取消')
     const modelConfig = this.pi.configuration(modelId)
     const prepared = await this.mutate(async () => {
@@ -171,9 +217,17 @@ export class AiExecutor {
     const execution: AiExecution = { model, modelUse: { id, name, channelId, channelName, protocol, model }, skillId: prepared.skill.id }
     onExecution?.(structuredClone(execution))
     const limits = await this.pi.resolveLimits(modelConfig)
+    let steps: AiTaskSteps | undefined
+    if (resume) {
+      const resources = prepared.resources.entries.map(({ path, data }) =>
+        [path, data && createHash('sha256').update(data).digest('hex')] as const).sort(([a], [b]) => a.localeCompare(b))
+      const key = checkpointKey(task, prepared.cwd, systemPrompt, resources, prepared.resources.issues,
+        id, channelId, protocol, model, modelConfig.baseUrl, modelConfig.reasoningEffort, limits)
+      steps = resumeSteps(key, resume)
+    }
     return new AiTask(this, { cwd: prepared.cwd, systemPrompt, tools, modelConfig,
       onReasoning: reasoning => { execution.reasoning = reasoning; onExecution?.(structuredClone(execution)) },
-    }, limits, signal, execution)
+    }, limits, signal, execution, steps)
   }
 
   async prompt(session: AgentSession, input: string, signal?: AbortSignal): Promise<void> {

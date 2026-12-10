@@ -16,9 +16,12 @@ function isRetryableNetworkError(error: unknown): boolean {
   return causes.some(cause => cause instanceof Error && RETRYABLE_NETWORK_CODES.has((cause as NodeJS.ErrnoException).code ?? ''))
 }
 
+export function isRetryableModelStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500 && status !== 501 && status !== 505
+}
+
 function isRetryableResponse(response: Response): boolean {
-  const { status, headers } = response
-  return headers.get('x-should-retry') !== 'false' && (status === 408 || status === 429 || status >= 500 && status !== 501 && status !== 505)
+  return response.headers.get('x-should-retry') !== 'false' && isRetryableModelStatus(response.status)
 }
 
 function retryDelay(response: Response, fallbackMs: number): number {

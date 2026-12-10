@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { JotError } from '@shared/result'
 import { TASK_LIMITS, type AiTask, type MaterialResult } from '../agent/executor'
+import { isRetryableModelStatus } from '../llm/model-request'
 
 const SUMMARY_TARGET_CHARS = 4800
 const SUMMARY_MAX_CHARS = 6000
@@ -14,6 +15,11 @@ const summarySchema = z.object({
 })
 const evidenceSchema = z.object({
   items: z.array(z.string().trim().min(1).max(EVIDENCE_ITEM_CHARS)).max(EVIDENCE_ITEM_LIMIT),
+})
+export const activitySummaryCheckpoint = z.object({
+  through: z.string(),
+  materialKey: z.string(),
+  analysis: z.unknown(),
 })
 type ActivitySummary = z.infer<typeof summarySchema>
 type EvidenceBatch = z.infer<typeof evidenceSchema>
@@ -41,6 +47,22 @@ function summaryInput(material: string, previous?: string): string {
     ...(previous ? ['上一版活动摘要\n' + previous] : []),
     '新增活动证据\n' + material,
   ].join('\n\n')
+}
+
+export function activitySummaryError(error: unknown): unknown {
+  if (!(error instanceof JotError) || error.code !== 'LLM_UNAVAILABLE') return error
+  const message = error.message
+  const status = Number(message.match(/(?:^|\bHTTP\s+|\bstatus(?: code)?\s*[:=]?\s*)([45]\d{2})\b/i)?.[1])
+  if (/\bcontext_length_exceeded\b/i.test(message)) return new JotError('LLM_CONTEXT_LIMIT', message)
+  if ([400, 401, 403, 404, 405, 422, 501, 505].includes(status)
+    || /\b(?:invalid_api_key|insufficient_quota|model_not_found|authentication_error|permission_error|invalid_request_error)\b/i.test(message)) {
+    return new JotError('INVALID_INPUT', message)
+  }
+  if (isRetryableModelStatus(status)
+    || /\b(?:UPSTREAM_TRANSPORT|overloaded|temporarily unavailable|service unavailable|timed out|ECONNRESET|ETIMEDOUT)\b|模型请求(?:超时|已超时或中断)/i.test(message)) {
+    return error
+  }
+  return new Error(message, { cause: error })
 }
 
 export async function summarizeActivity(task: AiTask, text: string, previous?: string): Promise<MaterialResult<ActivitySummary>> {

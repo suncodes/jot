@@ -195,7 +195,7 @@ export class Core {
       mutate: operation => this.mutate(operation),
       changed: paths => this.mutate(async () => { await this.applyChanges(paths.map(path => ({ path, kind: 'change' as const })), true) }) })
     this.jobs.register('activity-summary', (payload, ctx) =>
-      this.activity.summarize(String(payload.path), payload.force === true, ctx.signal, ctx.recordExecution))
+      this.activity.summarize(String(payload.path), payload.force === true, ctx))
     this.extensions = new AppExtensionManager(this, opts.bundledAppExtensionRoot ?? path.resolve(import.meta.dirname, '../../resources/app-extensions'),
       () => opts.emit('extensions:changed', null), () => opts.emit('capabilities:changed', null))
 

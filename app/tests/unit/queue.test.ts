@@ -124,6 +124,33 @@ describe('任务队列', () => {
     expect(job(id)?.state).toBe('done')
   })
 
+  it('同一份活动记录等待已有检查点的任务续跑，其他目标照常执行', async () => {
+    const order: unknown[] = []
+    const dedupeKey = 'activity-summary:record'
+    let followUp = ''
+    queue.register('activity-summary', async (payload, ctx) => {
+      if (payload.step === 'resume' && !ctx.checkpoint) {
+        followUp = queue.enqueue('activity-summary', { step: 'follow-up' }, { dedupeKey, afterRunning: true })
+        ctx.saveCheckpoint({ completed: 1 })
+        throw new JotError('LLM_UNAVAILABLE', '模型暂不可用')
+      }
+      order.push(payload.step)
+    })
+    const id = queue.enqueue('activity-summary', { step: 'resume' }, { dedupeKey })
+    await queue.drain()
+    expect(job(id)?.state).toBe('waiting-model')
+    expect(job(followUp)?.state).toBe('queued')
+    queue.enqueue('activity-summary', { step: 'another-record' }, { dedupeKey: 'activity-summary:another' })
+    await queue.drain()
+    expect(order).toEqual(['another-record'])
+
+    clock += 30_000
+    await queue.drain()
+    expect(order).toEqual(['another-record', 'resume', 'follow-up'])
+    expect(job(id)?.state).toBe('done')
+    expect(job(followUp)?.state).toBe('done')
+  })
+
   it('没配置模型时一直等，直到被唤醒', async () => {
     let configured = false
     queue.register('classify', async () => {

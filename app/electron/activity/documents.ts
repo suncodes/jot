@@ -74,15 +74,17 @@ function usageLine(body: string): string {
     + (stat.tokens ? ' · ' + stat.tokens + ' Token' : '')).join('，')
 }
 
-export function activityMaterial(doc: Doc, full: boolean): { text: string; previous?: string; through?: string } {
+export function activityMaterial(doc: Doc, full: boolean, endAt?: string): { text: string; previous?: string; through?: string } {
   const content = facts.exec(doc.body)?.[1] ?? ''
   const events = [...content.matchAll(entries)]
-  const through = events.at(-1)?.[1]
+  const newest = events.at(-1)
+  const endEvent = endAt === undefined ? newest : events.find(event => event[1] === endAt)
   const previous = full ? undefined : summary.exec(doc.body)?.[1]
   const last = previous ? events.find(event => event[1] === doc.properties?.activity_summary_through) : undefined
   const start = last ? content.indexOf('\n- ', last.index + last[0].length) : 0
-  const text = !through || start < 0 ? '' : content.slice(start).replace(/ <!-- jot-event .*? -->/g, '').replace(usageHeader, '').trim()
-  return { text, through, previous: last ? previous : undefined }
+  const end = endEvent && endEvent !== newest ? content.indexOf('\n- ', endEvent.index + endEvent[0].length) : content.length
+  const text = !endEvent || start < 0 || end < 0 ? '' : content.slice(start, end).replace(/ <!-- jot-event .*? -->/g, '').replace(usageHeader, '').trim()
+  return { text, through: endEvent?.[1], previous: last ? previous : undefined }
 }
 
 export function isActivityAppend(previous: Doc, current: Doc): boolean {
