@@ -156,6 +156,13 @@ export interface AiExecution {
   skillId?: string
   reasoning?: ResolvedReasoning
 }
+export interface JobProgress {
+  step: number
+  retries: number
+  retryAt?: string
+  phase?: 'request' | 'stream'
+  httpStatus?: number
+}
 export interface JobInfo {
   jobId: string
   type: JobType
@@ -164,6 +171,7 @@ export interface JobInfo {
   /** 任务进入当前状态的时间。 */
   stateChangedAt: string
   attempts: number
+  progress?: JobProgress
   nextRunAt?: string
   error?: string
   /** 最近一次成功处理的简短说明，不保存材料全文。 */

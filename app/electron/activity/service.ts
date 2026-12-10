@@ -12,7 +12,7 @@ import { activityDocuments, activityMaterial, activityPath, canWriteActivitySumm
 import { activityGit, collectRepository, discoverRepository, gitWorktreeKey } from './git'
 import { collectSessions, readCollectedSession, type SessionReadPosition } from './sessions'
 import { discoverSources, listDistributions, type ActivityDiscoveryOptions } from './sources'
-import { activitySummaryCheckpoint, activitySummaryError, summarizeActivity } from './summary'
+import { activitySummaryCheckpoint, summarizeActivity } from './summary'
 import { activityError, activityId, environmentPath } from './system'
 import { ActivityTrace } from './trace'
 import type { ActivityEvent, ActivityRepository, ActivitySessionReference, ActivitySource, ActivityState } from './types'
@@ -399,10 +399,11 @@ export class ActivityService {
       }
     }
     const task = await this.deps.executor.prepare('activity-summary', signal, ctx.recordExecution, settings.modelId ?? undefined, {
-      checkpoint: resume ? saved.analysis : undefined,
+      checkpoint: resume ? saved.analysis : undefined, progress: resume ? ctx.progress : undefined,
+      recordProgress: ctx.recordProgress, hasOtherReadyJob: ctx.hasOtherReadyJob, defer: ctx.defer,
       save: analysis => ctx.saveCheckpoint({ through: batchThrough, materialKey: batchKey, analysis }),
     })
-    const result = await summarizeActivity(task, input, material.previous).catch(error => { throw activitySummaryError(error) })
+    const result = await summarizeActivity(task, input, material.previous)
     signal.throwIfAborted()
     const written = await this.deps.mutate(async () => {
       signal.throwIfAborted()

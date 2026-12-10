@@ -167,6 +167,37 @@ describe('任务队列', () => {
     expect(job(id)?.state).toBe('done')
   })
 
+  it('关闭队列时保存在途活动摘要，重新打开后接续原步骤', async () => {
+    let enter!: () => void
+    const entered = new Promise<void>(resolve => { enter = resolve })
+    const checkpoint = { completed: 1 }
+    const progress = { key: 'step-2', step: 2, retries: 1 }
+    queue.register('activity-summary', async (_payload, ctx) => {
+      ctx.saveCheckpoint(checkpoint)
+      ctx.recordProgress(progress)
+      const stopped = new Promise<never>((_resolve, reject) => {
+        ctx.signal.addEventListener('abort', () => reject(new JotError('CANCELLED', '任务已取消')), { once: true })
+      })
+      enter()
+      await stopped
+    })
+    const id = queue.enqueue('activity-summary', {})
+    queue.start()
+    await entered
+    await queue.stop()
+    expect(queue.info(id)).toMatchObject({ state: 'queued', attempts: 0, progress: { step: 2, retries: 1 } })
+
+    state.close()
+    state.open(file())
+    const reopened = new JobQueue(state, () => clock)
+    reopened.register('activity-summary', async (_payload, ctx) => {
+      expect(ctx.checkpoint).toEqual(checkpoint)
+      expect(ctx.progress).toEqual(progress)
+    })
+    await reopened.drain()
+    expect(reopened.info(id)).toMatchObject({ state: 'done', attempts: 0 })
+  })
+
   it('目标已经不在时直接取消，不重试', async () => {
     queue.register('classify', async () => {
       throw new JotError('NOT_FOUND', '文件不存在')

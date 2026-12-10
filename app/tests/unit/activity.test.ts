@@ -1,19 +1,22 @@
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { ACTIVITY_DIRECTORY } from '@shared/activity'
 import { JotError } from '@shared/result'
+import type { ModelProtocol } from '@shared/model-protocol'
 import { Core } from '../../electron/core'
 import { collectSessions } from '../../electron/activity/sessions'
 import { activityPath, activityReportMaterial, writeFacts } from '../../electron/activity/documents'
-import { activitySummaryError } from '../../electron/activity/summary'
+import { ModelStepRequest, modelStepRetry } from '../../electron/llm/model-step-request'
 import { activityId } from '../../electron/activity/system'
 import type { ActivitySource } from '../../electron/activity/types'
 import { localDay } from '../../electron/util/time'
 import { makeTmpDir } from '../helpers/tmp'
 import { startFakeLlm, type FakeLlm } from '../helpers/fake-llm'
+import { startProtocolLlm } from '../helpers/fake-protocols'
+import { modelSettings } from '../helpers/models'
 import { deferred } from '../helpers/test-app'
 
 const scratch: ReturnType<typeof makeTmpDir>[] = []
@@ -65,10 +68,10 @@ function prepareRepo(base: string): { repo: string; sha: string } {
   return { repo, sha }
 }
 
-async function openApp(base: string, fake?: FakeLlm, clock = () => now): Promise<Core> {
+async function openApp(base: string, fake?: FakeLlm, clock = () => now, protocol?: ModelProtocol): Promise<Core> {
   const app = new Core({
     userDataDir: path.join(base, 'profile'), secrets: { encrypt: value => value, decrypt: value => value },
-    devModel: fake ? { baseUrl: fake.baseUrl, apiKey: 'fixture', model: 'fixture' } : null,
+    devModel: fake ? { baseUrl: fake.baseUrl, apiKey: 'fixture', model: 'fixture', protocol } : null,
     now: clock, emit: () => {},
     activityDiscovery: { home: path.join(base, 'cli-home'), env: {}, wsl: false },
     activityTraceEnv: { GIT_CONFIG_GLOBAL: path.join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
@@ -254,10 +257,12 @@ describe('活动记录', () => {
     expect((await app.vault.read({ path: entry!.path })).hash).toBe(note.hash)
   }, 30_000)
 
-  test('长活动分段提取事项，旧摘要和各段证据一起参与最终合并', async () => {
+  test('分段证据的第 4、7 项超过 240 字符，预算内与旧摘要一起汇总', async () => {
     const base = fixture('summary-batches')
     const firstFact = '此前已验证的成果'
     const lastFact = '新材料结尾已验证的成果'
+    const fourth = '保留关键验证链路'.repeat(35) + '第四项结尾的定位信息'
+    const seventh = '逐项复核项目进展'.repeat(33) + lastFact
     const fake = await startFakeLlm(() => JSON.stringify({ summary: firstFact, tags: [] }))
     models.push(fake)
     const app = await openApp(base, fake)
@@ -281,7 +286,9 @@ describe('活动记录', () => {
     fake.setResponder(request => {
       const text = JSON.stringify(request.messages)
       if (String(request.messages[0]?.content).includes('{"items"')) {
-        return JSON.stringify({ items: [text.includes(lastFact) ? lastFact : '新的事项线索'] })
+        return JSON.stringify({ items: text.includes(lastFact)
+          ? ['事项一', '事项二', '事项三', fourth, '事项五', '事项六', seventh]
+          : ['新的事项线索'] })
       }
       return JSON.stringify({ summary: text.includes(firstFact) && text.includes(lastFact) ? firstFact + '\n' + lastFact : '证据不完整', tags: [] })
     })
@@ -291,18 +298,70 @@ describe('活动记录', () => {
     const extracts = requests.filter(request => JSON.stringify(request.messages).includes('提取这段活动记录中的核心事项'))
     expect(extracts.length).toBeGreaterThan(1)
     expect(extracts.every(request => !JSON.stringify(request.messages).includes(firstFact))).toBe(true)
-    expect(JSON.stringify(requests.at(-1)?.messages)).toContain(lastFact)
+    expect(requests).toHaveLength(extracts.length + 1)
+    const finalInput = JSON.stringify(requests.at(-1)?.messages)
+    expect(finalInput).toContain(fourth)
+    expect(finalInput).toContain(seventh)
     const saved = await app.vault.read({ path: target })
     expect(saved.body).toContain('## AI 活动摘要\n\n' + firstFact + '\n' + lastFact)
     expect(saved.properties?.activity_summary_through).toBe(events.at(-1)?.key)
     expect(app.jobs.latestByKey(key)).toMatchObject({ state: 'done' })
   }, 30_000)
 
+  test('单条证据超出汇总预算时按上下文拆分压缩，保留首尾证据和上一版摘要', async () => {
+    const base = fixture('summary-evidence-budget')
+    const oldFact = '上一轮已保存的验证结果'
+    const firstFact = '保留长证据的开头成果'
+    const lastFact = '保留长证据的结尾指标'
+    const evidence = firstFact + '核对各项进展。'.repeat(650) + lastFact
+    const final = [oldFact, firstFact, lastFact].join('\n')
+    const fake = await startFakeLlm(() => JSON.stringify({ summary: oldFact, tags: [] }))
+    models.push(fake)
+    const app = await openApp(base, fake)
+    await app.settings.set(modelSettings({ contextWindow: 8192 }, app.settings.get()))
+    await app.activity.set({ enabled: true, git: false, summary: true })
+    const date = localDay(now), target = activityPath(date), dedupeKey = 'activity-summary:' + target
+    const firstKey = activityId('budget-before')
+    await writeFacts(app.vault, target, date, [{ key: firstKey, at: textAt(-60_000), cli: 'Codex', description: oldFact }])
+    app.jobs.enqueue('activity-summary', { path: target }, { target, dedupeKey })
+    await app.quiesce()
+    expect((await app.vault.read({ path: target })).properties?.activity_summary_through).toBe(firstKey)
+
+    const marker = '本轮长证据起点'
+    const nextKey = activityId('budget-after')
+    const description = '会话结论 · ' + marker + '模拟活动素材。'.repeat(650)
+    await writeFacts(app.vault, target, date, [{ key: nextKey, at: textAt(), cli: 'Codex', description }])
+    const before = fake.requests.length
+    const preserved = [oldFact, firstFact, lastFact]
+    fake.setResponder(request => {
+      const input = JSON.stringify(request.messages)
+      if (input.includes('提取这段活动记录中的核心事项')) {
+        return JSON.stringify({ items: input.includes(marker) ? [evidence] : [] })
+      }
+      if (input.includes('压缩并合并这些事项')) return JSON.stringify({ items: preserved.filter(fact => input.includes(fact)) })
+      return JSON.stringify({ summary: preserved.every(fact => input.includes(fact)) ? final : '证据缺失', tags: [] })
+    })
+    const id = app.jobs.enqueue('activity-summary', { path: target }, { target, dedupeKey })
+    await app.quiesce()
+
+    const requests = fake.requests.slice(before).map(request => JSON.stringify(request.messages))
+    const compression = requests.filter(request => request.includes('压缩并合并这些事项'))
+    expect(compression.length).toBeGreaterThan(1)
+    for (const fact of preserved) expect(compression.some(request => request.includes(fact))).toBe(true)
+    expect(compression.every(request => !request.includes(evidence))).toBe(true)
+    expect(requests.at(-1)).toContain('归并后的活动证据')
+    expect(requests.some(request => request.includes('上一份输出未通过结构校验'))).toBe(false)
+    expect(app.jobs.info(id)).toMatchObject({ state: 'done', attempts: 0 })
+    const saved = await app.vault.read({ path: target })
+    expect(saved.body).toContain('## AI 活动摘要\n\n' + final)
+    expect(saved.properties?.activity_summary_through).toBe(nextKey)
+  }, 30_000)
+
   test('活动摘要重启续跑已失败的分段，并继续处理等待期间追加的材料', async () => {
     const base = fixture('summary-resume')
     const savedEvidence = '首段提取结果'
     const fake = await startFakeLlm((_request, index) => index === 1
-      ? { status: 503, body: '{"error":{"message":"Service temporarily unavailable"}}', headers: { 'x-should-retry': 'false' } }
+      ? { status: 503, body: '{"error":{"message":"Service temporarily unavailable"}}', headers: { 'retry-after': '120' } }
       : JSON.stringify({ items: [savedEvidence] }))
     models.push(fake)
     let app = await openApp(base, fake)
@@ -315,11 +374,33 @@ describe('活动记录', () => {
     }))
     await writeFacts(app.vault, target, date, events)
     const dedupeKey = 'activity-summary:' + target
+    const sessions = vi.spyOn(app.executor, 'session')
+    const prompts = vi.spyOn(app.executor, 'prompt')
     const jobId = app.jobs.enqueue('activity-summary', { path: target, force: false }, { target, dedupeKey })
     await app.quiesce()
-    expect(app.jobs.info(jobId)).toMatchObject({ state: 'waiting-model', attempts: 0 })
+    const pending = app.jobs.info(jobId)
+    expect(pending).toMatchObject({
+      state: 'queued', attempts: 0, progress: { step: 2, retries: 1, httpStatus: 503, phase: 'request' },
+    })
+    expect(Date.parse(pending.nextRunAt!) - Date.now()).toBeGreaterThan(115_000)
     expect(fake.requests).toHaveLength(2)
+    const contract = sessions.mock.calls[0]![0].systemPrompt.split('\n\n返回格式（程序校验）：\n')[1]!
+    expect(contract).toContain('每条目标 240 个字符')
+    const previousContract = contract.replace('每条目标 240 个字符', '每条最多 240 个字符')
+    const firstInput = prompts.mock.calls[0]![1]
+    const savedPayload = app.state.raw.prepare('SELECT payload FROM jobs WHERE id=?').get(jobId) as { payload: string }
+    expect(JSON.parse(savedPayload.payload).checkpoint.analysis.results[activityId(previousContract, firstInput)])
+      .toEqual({ items: [savedEvidence] })
+    sessions.mockRestore()
+    prompts.mockRestore()
     const [firstStep, failedStep] = fake.requests.map(request => JSON.stringify(request.messages.at(-1)?.content))
+    app.jobs.register('reindex', async () => {})
+    const otherJob = app.jobs.enqueue('reindex', {})
+    app.jobs.kick()
+    await app.quiesce()
+    expect(app.jobs.info(otherJob).state).toBe('done')
+    expect(app.jobs.info(jobId).nextRunAt).toBe(pending.nextRunAt)
+    expect(fake.requests).toHaveLength(2)
 
     const appended = '等待期间的新活动证据'
     const appendedKey = activityId('appended')
@@ -331,9 +412,11 @@ describe('活动记录', () => {
       const input = JSON.stringify(request.messages)
       return JSON.stringify({ summary: input.includes(appended) ? '已经纳入追加的证据' : '已汇总原批次', tags: [] })
     })
-    app = await openApp(base, fake)
-    app.jobs.kick()
-    await app.quiesce()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => Date.parse(pending.nextRunAt!) + 1000)
+    try {
+      app = await openApp(base, fake)
+      await app.quiesce()
+    } finally { clock.mockRestore() }
 
     const resumed = fake.requests.slice(2)
     const resumedSteps = resumed.map(request => JSON.stringify(request.messages.at(-1)?.content))
@@ -350,13 +433,112 @@ describe('活动记录', () => {
     expect(JSON.parse(finished.payload)).not.toHaveProperty('checkpoint')
   }, 30_000)
 
-  test('活动摘要按模型错误的原因决定等待、有限重试或失败', () => {
-    const transient = new JotError('LLM_UNAVAILABLE', '503 Service temporarily unavailable')
-    expect(activitySummaryError(transient)).toBe(transient)
-    const unknown = new JotError('LLM_UNAVAILABLE', 'UPSTREAM_HTTP_STATUS: Upstream request failed after synthetic prefix')
-    expect(activitySummaryError(unknown)).toMatchObject({ message: unknown.message, cause: unknown })
-    expect(activitySummaryError(unknown)).not.toBeInstanceOf(JotError)
-    expect(activitySummaryError(new JotError('LLM_UNAVAILABLE', '401 invalid_api_key'))).toMatchObject({ code: 'INVALID_INPUT' })
+  test('HTTP 错误和流内上游错误在同一步短重试，不重复排队', async () => {
+    const base = fixture('step-retry')
+    const fake = await startProtocolLlm('openai-responses', (_request, index) => {
+      if (index === 0) return { status: 502, body: '{"error":{"message":"Bad gateway"}}' }
+      if (index === 1) return {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+        body: 'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_error","message":"Upstream request failed"}}}\n\n',
+      }
+      return JSON.stringify({ summary: '完成模拟验证', tags: [] })
+    })
+    models.push(fake)
+    const app = await openApp(base, fake, undefined, 'openai-responses')
+    await app.activity.set({ enabled: true, git: false, summary: true })
+    const date = localDay(now), target = activityPath(date)
+    await writeFacts(app.vault, target, date, [{ key: activityId('step'), at: textAt(), cli: 'Codex', description: '完成模拟验证' }])
+    const updates: { state: string; retries?: number; httpStatus?: number; phase?: string }[] = []
+    const off = app.jobs.onUpdate((_summary, job) => {
+      if (job?.type === 'activity-summary') updates.push({ state: job.state, retries: job.progress?.retries,
+        httpStatus: job.progress?.httpStatus, phase: job.progress?.phase })
+    })
+    try {
+      const id = app.jobs.enqueue('activity-summary', { path: target }, { target, dedupeKey: 'activity-summary:' + target })
+      await app.quiesce()
+      expect(app.jobs.info(id)).toMatchObject({ state: 'done', attempts: 0 })
+      expect(fake.requests).toHaveLength(3)
+      expect(fake.wireRequests[0]?.body.input).toEqual(fake.wireRequests[2]?.body.input)
+      expect(updates.filter(update => update.state === 'queued')).toHaveLength(1)
+      expect(updates).toContainEqual({ state: 'running', retries: 1, httpStatus: 502, phase: 'request' })
+      expect(updates).toContainEqual({ state: 'running', retries: 2, httpStatus: 200, phase: 'stream' })
+    } finally { off() }
+  })
+
+  test('长摘要每段保存后让其他已到期任务先运行，并从下一段接续', async () => {
+    const base = fixture('summary-fair-queue')
+    const firstRequest = deferred(), finishFirst = deferred()
+    const fake = await startFakeLlm(async (request, index) => {
+      if (index === 0) {
+        firstRequest.release()
+        await finishFirst.promise
+      }
+      if (String(request.messages[0]?.content).includes('{"items"')) return JSON.stringify({ items: ['已分析活动证据'] })
+      return JSON.stringify({ summary: '已汇总活动记录', tags: [] })
+    })
+    models.push(fake)
+    const app = await openApp(base, fake)
+    await app.activity.set({ enabled: true, git: false, summary: true })
+    const date = localDay(now), target = activityPath(date)
+    const otherTime = new Date(now.getTime() - 86_400_000)
+    const otherDay = localDay(otherTime), otherPath = activityPath(otherDay)
+    await writeFacts(app.vault, target, date, Array.from({ length: 60 }, (_, index) => ({
+      key: activityId('rotation', String(index)), at: textAt(-60_000 + index), cli: 'Codex' as const,
+      description: '会话结论 · ' + '活动证据'.repeat(160) + '长任务编号 ' + index,
+    })))
+    const distinctFact = '短任务先保存'
+    await writeFacts(app.vault, otherPath, otherDay, [{
+      key: activityId('other'), at: otherTime.toISOString(), cli: 'Codex', description: distinctFact,
+    }])
+    const id = app.jobs.enqueue('activity-summary', { path: target }, { target, dedupeKey: 'activity-summary:' + target })
+    let otherId: string
+    try {
+      await firstRequest.promise
+      otherId = app.jobs.enqueue('activity-summary', { path: otherPath }, { target: otherPath, dedupeKey: 'activity-summary:' + otherPath })
+    } finally { finishFirst.release() }
+    await expect.poll(() => app.jobs.info(id).state).toBe('done')
+    expect(app.jobs.info(otherId).state).toBe('done')
+    const inputs = fake.requests.map(request => JSON.stringify(request.messages.at(-1)?.content))
+    expect(inputs[1]).toContain(distinctFact)
+    expect(inputs.filter(input => input === inputs[0])).toHaveLength(1)
+    expect(fake.requests.length).toBeGreaterThan(3)
+  })
+
+  test('明确的 HTTP 故障可延期，原因不明和永久错误有独立的停止条件', () => {
+    const request = new ModelStepRequest()
+    const upstream = new JotError('LLM_UNAVAILABLE', 'upstream_error: Upstream request failed')
+    request.status = 200
+    expect(modelStepRetry(upstream, request, 1)).toBeTypeOf('number')
+    expect(modelStepRetry(upstream, request, 2)).toMatchObject({ code: 'LLM_REQUEST_FAILED' })
+    request.status = 503
+    request.retryAfterMs = 120_000
+    expect(modelStepRetry(upstream, request, 2)).toBe(120_000)
+    expect(modelStepRetry(upstream, request, 3)).toMatchObject({ code: 'LLM_REQUEST_FAILED' })
+    request.retryAdvice = false
+    expect(modelStepRetry(upstream, request, 0)).toMatchObject({ code: 'LLM_REQUEST_FAILED' })
+    request.status = 401
+    expect(modelStepRetry(upstream, request, 0)).toMatchObject({ code: 'INVALID_INPUT' })
+  })
+
+  test('活动摘要分别监测首个有效响应和流式空闲', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const request = new ModelStepRequest()
+    const timeout = vi.fn()
+    try {
+      request.start(timeout)
+      vi.advanceTimersByTime(85_000)
+      request.onEvent({ type: 'response.created' })
+      vi.advanceTimersByTime(5000)
+      expect(timeout).toHaveBeenLastCalledWith('等待模型首个有效响应超时')
+
+      request.start(timeout)
+      vi.advanceTimersByTime(85_000)
+      request.onEvent({ type: 'response.output_text.delta', delta: '片段' })
+      vi.advanceTimersByTime(59_000)
+      expect(timeout).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1000)
+      expect(timeout).toHaveBeenLastCalledWith('模型响应流空闲超时')
+    } finally { request.stop(); vi.useRealTimers() }
   })
 
   test('两轮采集把进行中的微调更新为可核对的成果，摘要在途时仍能跟进', async () => {

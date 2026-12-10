@@ -7,6 +7,7 @@ import type { ModelState } from '@shared/types'
 import { isBuiltInReasoningEffort, type ReasoningEffort, type ResolvedReasoning } from '@shared/reasoning'
 import type { ModelConfig } from '../env'
 import { fetchModel, MODEL_REQUEST_TIMEOUT_MS } from '../llm/model-request'
+import type { ModelStepRequest } from '../llm/model-step-request'
 import type { ContextBudget, ModelBudgetOverrides } from '@shared/model-budget'
 import { fitModelRequest, resolveModelLimits, type ModelPayload, type ModelLimits, type BudgetedRequest } from './budget'
 import { cleanReasoningPayload, hasNativeEffort, resolveReasoning, sentReasoning, trustedModel } from './reasoning'
@@ -31,6 +32,7 @@ export interface PiSessionOptions {
   history?: string[]
   onBudget?: (budget: ContextBudget) => void
   prepareRequest?: (payload: ModelPayload, limits: ModelLimits, model: string) => Promise<BudgetedRequest>
+  stepRequest?: ModelStepRequest
 }
 export class PiHost {
   constructor(private readonly agentDir: string, private readonly getModelConfig: (modelId?: string) => ModelConfig | null, private readonly report?: (config: ModelConfig, state: ModelState, message?: string) => void) {}
@@ -106,10 +108,11 @@ export class PiHost {
     })
     const stream = session.agent.streamFunction
     session.agent.streamFunction = (model, context, options) => stream(model, context, {
-      ...options, fetch: fetchModel, maxRetries: 0, timeoutMs: MODEL_REQUEST_TIMEOUT_MS,
+      ...options, fetch: opts.stepRequest?.fetch ?? fetchModel, maxRetries: 0, timeoutMs: MODEL_REQUEST_TIMEOUT_MS,
     })
     let sent = reasoning
     session.agent.onProviderStreamEvent = data => {
+      opts.stepRequest?.onEvent(data)
       if (!data || typeof data !== 'object') return
       const event = data as { reasoning_effort?: unknown; reasoning?: { effort?: unknown } }
       const reported = event.reasoning_effort ?? event.reasoning?.effort

@@ -156,6 +156,7 @@ test('Chrome：后台任务各状态显示本地时间，完成和取消记录�
   const fixtureApp = await fixture(), { app } = fixtureApp
   const stateTime = '2026-11-19T04:05:06.000Z'
   const retryTime = '2026-11-20T04:00:00.000Z'
+  const overdueTime = '2000-01-01T00:00:00.000Z'
   const states = [
     ['queued', '排队时间'], ['running', '开始时间'], ['waiting-model', '等待开始时间'],
     ['failed', '失败时间'], ['done', '完成时间'], ['cancelled', '取消时间'],
@@ -163,8 +164,11 @@ test('Chrome：后台任务各状态显示本地时间，完成和取消记录�
   try {
     const setState = app.core.state.raw.prepare('UPDATE jobs SET state=?, updated_at=?, next_run_at=? WHERE id=?')
     for (const [state] of states) {
-      const id = app.core.jobs.enqueue('reindex', {}, { target: '测试任务 ' + state })
-      setState.run(state, Date.parse(stateTime), Date.parse(retryTime), id)
+      const target = '测试任务 ' + state
+      const id = state === 'queued'
+        ? app.core.jobs.enqueue('activity-summary', { progress: { key: 'fixture', step: 2, retries: 1, phase: 'stream', httpStatus: 200 } }, { target })
+        : app.core.jobs.enqueue('reindex', {}, { target })
+      setState.run(state, Date.parse(stateTime), Date.parse(state === 'queued' ? overdueTime : retryTime), id)
     }
 
     await page.goto(fixtureApp.url + '?shell')
@@ -180,6 +184,11 @@ test('Chrome：后台任务各状态显示本地时间，完成和取消记录�
       await expect(time).toHaveText(localTime)
       await expect(card).toContainText(label)
       if (state === 'waiting-model') await expect(card.locator('time[datetime="' + retryTime + '"]')).toBeVisible()
+      if (state === 'queued') {
+        await expect(card.getByTestId('job-progress')).toHaveText('第 2 步 · 重试 1 次 · 响应流 · HTTP 200')
+        await expect(card.getByTestId('job-next-run')).toContainText('等待执行位')
+        await expect(card.getByTestId('job-next-run').locator('time')).toHaveAttribute('datetime', overdueTime)
+      }
     }
   } finally { await fixtureApp.close() }
 })

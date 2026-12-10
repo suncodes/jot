@@ -17,6 +17,7 @@ const total = ref(0)
 const error = ref('')
 const busy = ref(false)
 const action = ref('')
+const clock = ref(Date.now())
 const root = ref<HTMLElement | null>(null)
 const size = 30
 const filters = computed(() => [
@@ -28,6 +29,7 @@ const filters = computed(() => [
 const formatTime = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 let off: (() => void) | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
+let ticker: ReturnType<typeof setInterval> | undefined
 let sequence = 0
 const opener = document.activeElement as HTMLElement | null
 
@@ -74,8 +76,9 @@ onMounted(() => {
   void refresh()
   void nextTick(() => root.value?.querySelector<HTMLButtonElement>('[data-testid="jobs-close"]')?.focus())
   off = on('jobs:updated', refreshSoon)
+  ticker = setInterval(() => { clock.value = Date.now() }, 1000)
 })
-onUnmounted(() => { off?.(); clearTimeout(timer); if (opener?.isConnected) opener.focus() })
+onUnmounted(() => { off?.(); clearTimeout(timer); clearInterval(ticker); if (opener?.isConnected) opener.focus() })
 </script>
 
 <template>
@@ -97,8 +100,18 @@ onUnmounted(() => { off?.(); clearTimeout(timer); if (opener?.isConnected) opene
           <div v-if="job.error" class="error selectable small">{{ job.error }}</div>
           <div v-else-if="job.note" class="muted selectable small" data-testid="job-note">{{ job.note }}</div>
           <details v-if="job.execution" class="job-execution small" data-testid="job-execution"><summary>{{ t.reasoning.details }}</summary><p class="selectable">{{ t.capabilities.model }}：{{ job.execution.modelUse?.channelName ? job.execution.modelUse.channelName + ' / ' : '' }}{{ job.execution.modelUse?.name || job.execution.model }}</p><p v-if="job.execution.skillId" class="selectable">{{ t.capabilities.skills }}：{{ job.execution.skillId }}</p><ReasoningDetails v-if="job.execution.reasoning" :reasoning="job.execution.reasoning" /></details>
-          <p v-if="job.nextRunAt && job.state === 'waiting-model'" class="job-time muted small">
-            {{ t.jobs.nextRetry }} · <time :datetime="job.nextRunAt">{{ formatTime(job.nextRunAt) }}</time>
+          <p v-if="job.progress" class="job-time muted small" data-testid="job-progress">
+            {{ t.jobs.step(job.progress.step) }}<template v-if="job.progress.retries"> · {{ t.jobs.retryAttempt(job.progress.retries) }}</template>
+            <template v-if="job.progress.phase"> · {{ t.jobs.retryPhase[job.progress.phase] }}</template>
+            <template v-if="job.progress.httpStatus"> · HTTP {{ job.progress.httpStatus }}</template>
+          </p>
+          <p v-if="job.state === 'running' && job.progress?.retryAt" class="job-time muted small">
+            {{ t.jobs.nextRetry }} · <time :datetime="job.progress.retryAt">{{ formatTime(job.progress.retryAt) }}</time>
+          </p>
+          <p v-else-if="job.nextRunAt" class="job-time muted small" data-testid="job-next-run">
+            <template v-if="Date.parse(job.nextRunAt) <= clock">{{ t.jobs.waitingSlot }} · </template>
+            {{ job.state === 'waiting-model' || job.error ? t.jobs.nextRetry : t.jobs.scheduledRun }}
+            · <time :datetime="job.nextRunAt">{{ formatTime(job.nextRunAt) }}</time>
           </p>
           <div v-if="job.state !== 'done' && job.state !== 'cancelled'" class="operations"><button v-if="job.state !== 'running'" type="button" :disabled="!!action" data-testid="job-retry" @click="run(job, 'retry')">{{ t.common.retry }}</button><button type="button" class="ghost" :disabled="!!action" data-testid="job-cancel" @click="run(job, 'cancel')">{{ t.jobs.cancel }}</button></div>
         </article>

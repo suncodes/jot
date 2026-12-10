@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { ZodError, ZodType } from 'zod'
 import type { AgentSession } from '@earendil-works/pi-coding-agent'
 import type { AiExecution } from '@shared/types'
@@ -9,6 +10,8 @@ import { Type } from 'typebox'
 import type { VaultService } from '../vault/vault'
 import type { IndexService } from '../index/index'
 import { MODEL_REQUEST_TIMEOUT_MS } from '../llm/model-request'
+import { ModelStepRequest, modelStepRetry } from '../llm/model-step-request'
+import type { JobContext } from '../jobs/queue'
 import { packageText, packageSegments } from '../vault/package-files'
 import { pluginFiles } from './plugins'
 import { capabilityCatalog } from './catalog'
@@ -21,20 +24,27 @@ export type { AiExecution } from '@shared/types'
 export interface MaterialCoverage { processed: number; total: number; unit: 'characters' | 'terms'; segmented: boolean }
 export interface MaterialResult<T> { value: T; coverage: MaterialCoverage }
 export const TASK_LIMITS = { segments: 32, requests: 64, reductions: 4, termBatches: 8 } as const
+const INLINE_RETRY_DELAY_MS = 3000
 
 interface AiTaskCheckpoint {
   key: string
   results: Record<string, unknown>
 }
 
-interface AiTaskResume {
+interface AiTaskResume extends Pick<JobContext, 'progress' | 'recordProgress' | 'hasOtherReadyJob' | 'defer'> {
   checkpoint: unknown
   save: (checkpoint: AiTaskCheckpoint) => void
 }
 
 interface AiTaskSteps {
+  key: string
   read: (key: string) => unknown
   record: (key: string, value: unknown) => void
+}
+
+interface AiTaskRunOptions {
+  repairPrompt?: (issues: ZodError['issues']) => string | undefined
+  checkpointContract?: string
 }
 
 const checkpointKey = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -43,7 +53,9 @@ function resumeSteps(key: string, resume: AiTaskResume): AiTaskSteps {
   const saved = resume.checkpoint as Partial<AiTaskCheckpoint> | null | undefined
   const entries = saved?.key === key && saved.results && typeof saved.results === 'object' ? Object.entries(saved.results) : []
   const results = new Map(entries.slice(-TASK_LIMITS.requests))
+  if (saved?.key !== key) resume.save({ key, results: {} })
   return {
+    key,
     read: step => results.get(step),
     record(step, value) {
       results.delete(step)
@@ -57,9 +69,10 @@ function resumeSteps(key: string, resume: AiTaskResume): AiTaskSteps {
 /** 同一后台任务固定模型、技能和资源；各段使用独立短会话，避免历史越积越长。 */
 export class AiTask {
   private requests = 0
+  private completedSteps = 0
   constructor(private readonly executor: AiExecutor, private readonly options: PiSessionOptions,
     private readonly limits: ModelLimits, private readonly signal: AbortSignal | undefined, readonly execution: AiExecution,
-    private readonly steps?: AiTaskSteps) {}
+    private readonly steps?: AiTaskSteps, private readonly resume?: AiTaskResume) {}
 
   check(): void { if (this.signal?.aborted) throw new JotError('CANCELLED', '任务已取消') }
 
@@ -73,19 +86,66 @@ export class AiTask {
     return estimateInputTokens([{ role: 'user', content: input }]) <= this.inputRoom(contract) * capacity
   }
   async run<T>(input: string, schema: ZodType<T>, contract: string,
-    repairPrompt?: (issues: ZodError['issues']) => string | undefined): Promise<T> {
+    { repairPrompt, checkpointContract = contract }: AiTaskRunOptions = {}): Promise<T> {
     this.check()
     if (++this.requests > TASK_LIMITS.requests) throw new JotError('LLM_CONTEXT_LIMIT', '本次任务已达到分段请求上限，请缩小材料范围后重试。')
-    const step = this.steps ? checkpointKey(contract, input) : undefined
-    const saved = step ? schema.safeParse(this.steps?.read(step)) : undefined
-    if (saved?.success) return saved.data
-    const session = await this.executor.session({ ...this.options, systemPrompt: this.options.systemPrompt + '\n\n返回格式（程序校验）：\n' + contract })
+    const { steps, resume } = this
+    if (!steps || !resume) return this.generate(input, schema, contract, repairPrompt)
+
+    const step = checkpointKey(checkpointContract, input)
+    const saved = schema.safeParse(steps.read(step))
+    if (saved.success) return saved.data
+    const key = checkpointKey(steps.key, step)
+    let progress = resume.progress?.key === key ? { ...resume.progress, step: this.requests }
+      : { key, step: this.requests, retries: 0 }
+    if (this.completedSteps && resume.hasOtherReadyJob()) {
+      resume.recordProgress(progress)
+      resume.defer(0)
+    }
+
+    while (true) {
+      this.check()
+      const remaining = progress.retryAt ? Date.parse(progress.retryAt) - Date.now() : 0
+      if (remaining > 0) {
+        if (remaining > INLINE_RETRY_DELAY_MS || resume.hasOtherReadyJob()) resume.defer(remaining)
+        try { await delay(remaining, undefined, { signal: this.signal }) }
+        catch (error) { this.check(); throw error }
+      }
+      resume.recordProgress({ ...progress, retryAt: undefined })
+      const request = new ModelStepRequest()
+      let value: T
+      try {
+        value = await this.generate(input, schema, contract, repairPrompt, request)
+      } catch (error) {
+        this.check()
+        if (!(error instanceof JotError) || error.code !== 'LLM_UNAVAILABLE') throw error
+        progress = { ...progress, phase: request.phase, httpStatus: request.status, retryAt: undefined }
+        const wait = modelStepRetry(error, request, progress.retries)
+        if (wait instanceof JotError) {
+          resume.recordProgress(progress)
+          throw wait
+        }
+        progress = { ...progress, retries: progress.retries + 1, retryAt: new Date(Date.now() + wait).toISOString() }
+        resume.recordProgress(progress)
+        if (wait > INLINE_RETRY_DELAY_MS || request.timedOut || resume.hasOtherReadyJob()) resume.defer(wait, error.message)
+        continue
+      }
+      steps.record(step, value)
+      this.completedSteps++
+      return value
+    }
+  }
+
+  private async generate<T>(input: string, schema: ZodType<T>, contract: string,
+    repairPrompt?: (issues: ZodError['issues']) => string | undefined, stepRequest?: ModelStepRequest): Promise<T> {
+    const session = await this.executor.session({ ...this.options, stepRequest,
+      systemPrompt: this.options.systemPrompt + '\n\n返回格式（程序校验）：\n' + contract })
     try {
       let problem = ''
       let repair: string | undefined
       for (let attempt = 0; attempt < 2; attempt++) {
         const prompt = attempt ? repair ?? '上一份输出未通过结构校验：' + problem + '。仅修正输出结构，返回JSON对象。' : input
-        await this.executor.prompt(session, prompt, this.signal)
+        await this.executor.prompt(session, prompt, this.signal, stepRequest)
         const last = session.messages.findLast(message => message.role === 'assistant')
         if (last?.role !== 'assistant' || last.stopReason === 'error') {
           const message = last?.role === 'assistant' ? last.errorMessage ?? '模型接口出错' : '模型未返回回答'
@@ -94,23 +154,16 @@ export class AiTask {
           throw reasoningFailure(message, this.execution.reasoning?.requested)
         }
         if (last.stopReason === 'length') throw new JotError('LLM_BAD_OUTPUT', '模型输出达到上限，未得到完整结果，请减少材料或调整推理档位。')
-        let parsed: ReturnType<ZodType<T>['safeParse']>
         try {
-          parsed = schema.safeParse(extractJson(session.getLastAssistantText() ?? ''))
-          if (!parsed.success) {
-            problem = parsed.error.issues.map(issue => issue.path.join('.') + '：' + issue.message).join('；')
-            const outputTooLong = parsed.error.issues.some(issue => issue.code === 'too_big')
-            repair = repairPrompt?.(parsed.error.issues) ?? (outputTooLong
-              ? '上一份输出未通过结构校验：' + problem + '。缩减超限字段以符合限制，只返回完整 JSON 对象。'
-              : undefined)
-          }
+          const parsed = schema.safeParse(extractJson(session.getLastAssistantText() ?? ''))
+          if (parsed.success) return parsed.data
+          problem = parsed.error.issues.map(issue => issue.path.join('.') + '：' + issue.message).join('；')
+          const outputTooLong = parsed.error.issues.some(issue => issue.code === 'too_big')
+          repair = repairPrompt?.(parsed.error.issues) ?? (outputTooLong
+            ? '上一份输出未通过结构校验：' + problem + '。缩减超限字段以符合限制，只返回完整 JSON 对象。'
+            : undefined)
         } catch (error) {
           problem = (error as Error).message
-          continue
-        }
-        if (parsed.success) {
-          if (step) this.steps?.record(step, parsed.data)
-          return parsed.data
         }
       }
       throw new JotError('LLM_BAD_OUTPUT', '模型两次返回的结构均不符合要求：' + problem)
@@ -227,25 +280,33 @@ export class AiExecutor {
     }
     return new AiTask(this, { cwd: prepared.cwd, systemPrompt, tools, modelConfig,
       onReasoning: reasoning => { execution.reasoning = reasoning; onExecution?.(structuredClone(execution)) },
-    }, limits, signal, execution, steps)
+    }, limits, signal, execution, steps, resume)
   }
 
-  async prompt(session: AgentSession, input: string, signal?: AbortSignal): Promise<void> {
+  async prompt(session: AgentSession, input: string, signal?: AbortSignal, stepRequest?: ModelStepRequest): Promise<void> {
     if (signal?.aborted) throw new JotError('CANCELLED', '任务已取消')
     let reject!: (error: JotError) => void
     const cancelled = new Promise<never>((_resolve, fail) => { reject = fail })
-    const stop = () => {
-      reject(new JotError(signal?.aborted ? 'CANCELLED' : 'LLM_UNAVAILABLE', signal?.aborted ? '任务已取消' : '模型请求超时'))
+    const stop = (message: string) => {
+      reject(new JotError(signal?.aborted ? 'CANCELLED' : 'LLM_UNAVAILABLE', signal?.aborted ? '任务已取消' : message))
+      stepRequest?.abort()
       void session.abort().catch(() => {})
     }
-    signal?.addEventListener('abort', stop, { once: true })
-    const timer = setTimeout(stop, MODEL_REQUEST_TIMEOUT_MS); timer.unref()
+    const cancel = () => stop('任务已取消')
+    signal?.addEventListener('abort', cancel, { once: true })
+    const timer = setTimeout(() => stop('模型请求超时'), MODEL_REQUEST_TIMEOUT_MS)
+    timer.unref()
+    stepRequest?.start(stop)
     try {
       await Promise.race([session.prompt(input, { expandPromptTemplates: false }), cancelled])
       if (signal?.aborted) throw new JotError('CANCELLED', '任务已取消')
       const last = session.messages.findLast(message => message.role === 'assistant')
       if (last?.role === 'assistant' && last.stopReason === 'aborted') throw new JotError('LLM_UNAVAILABLE', '模型请求已超时或中断')
-    } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop) }
+    } finally {
+      stepRequest?.stop()
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
+    }
   }
 }
 export function coverageNote(coverage: MaterialCoverage): string {

@@ -1,6 +1,6 @@
 import { ulid } from 'ulid'
 import { JotError } from '@shared/result'
-import type { AiExecution, JobInfo, JobState, JobsSummary, JobType, Paged } from '@shared/types'
+import type { AiExecution, JobInfo, JobProgress, JobState, JobsSummary, JobType, Paged } from '@shared/types'
 import type { PathChange } from '@shared/files'
 import { mappedPath } from '../vault/links'
 import { normalizeRel } from '../vault/paths'
@@ -13,10 +13,18 @@ export interface JobContext {
   jobId: string
   signal: AbortSignal
   checkpoint?: unknown
+  progress?: JobProgress & { key: string }
   saveCheckpoint: (checkpoint: unknown) => void
   recordExecution: (execution: AiExecution) => void
+  recordProgress: (progress: JobProgress & { key: string }) => void
+  hasOtherReadyJob: () => boolean
+  defer: (delayMs: number, error?: string) => never
 }
 export type JobHandler = (payload: Record<string, unknown>, ctx: JobContext) => Promise<void | string>
+
+class JobDeferred extends Error {
+  constructor(readonly delayMs: number, readonly reason?: string) { super(reason) }
+}
 
 interface JobRow {
   id: string; type: JobType; payload: string; dedupe_key: string | null; state: JobState; attempts: number; model_waits: number
@@ -30,21 +38,33 @@ const MODEL_WAIT_MS = [30_000, 60_000, 120_000, 300_000]
 
 // 同一份活动记录优先续跑已保存进度的任务，避免后续任务重新分析这一批材料。
 const RUNNABLE = `state IN ('queued', 'waiting-model') AND (
-  type <> 'activity-summary' OR json_type(payload, '$.checkpoint') = 'object' OR NOT EXISTS (
+  type <> 'activity-summary' OR NOT EXISTS (
     SELECT 1 FROM jobs previous WHERE previous.type = 'activity-summary'
     AND previous.dedupe_key = jobs.dedupe_key AND previous.state IN ('queued', 'waiting-model')
+    AND previous.id <> jobs.id
     AND json_type(previous.payload, '$.checkpoint') = 'object'
+    AND (json_type(jobs.payload, '$.checkpoint') IS NOT 'object'
+      OR (previous.created_at, previous.id) < (jobs.created_at, jobs.id))
   )
 )`
 
-const toInfo = (r: JobRow): JobInfo => ({
-  jobId: r.id, type: r.type, target: r.target ?? undefined, state: r.state, attempts: r.attempts,
-  stateChangedAt: new Date(r.updated_at).toISOString(),
-  nextRunAt: r.state === 'queued' || r.state === 'waiting-model' ? new Date(r.next_run_at).toISOString() : undefined,
-  error: r.error ?? undefined,
-  execution: (JSON.parse(r.payload) as { execution?: AiExecution }).execution,
-  note: r.state === 'done' ? (JSON.parse(r.payload) as { resultNote?: string }).resultNote : undefined,
-})
+function toInfo(r: JobRow): JobInfo {
+  const { execution, resultNote, progress: saved } = JSON.parse(r.payload) as {
+    execution?: AiExecution; resultNote?: string; progress?: JobContext['progress']
+  }
+  let progress: JobProgress | undefined
+  if (saved) {
+    const { key: _key, ...step } = saved
+    progress = step
+  }
+  return {
+    jobId: r.id, type: r.type, target: r.target ?? undefined, state: r.state, attempts: r.attempts,
+    stateChangedAt: new Date(r.updated_at).toISOString(),
+    nextRunAt: r.state === 'queued' || r.state === 'waiting-model' ? new Date(r.next_run_at).toISOString() : undefined,
+    error: r.error ?? undefined, execution, progress,
+    note: r.state === 'done' ? resultNote : undefined,
+  }
+}
 
 export class JobQueue {
   private handlers = new Map<JobType, JobHandler>()
@@ -116,8 +136,9 @@ export class JobQueue {
     this.started = false
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    if (preserveRunning && this.running && this.get(this.running.id)?.state === 'running') {
-      this.set(this.running.id, { state: 'queued', next_run_at: this.now() })
+    const active = this.running && this.get(this.running.id)
+    if (active?.state === 'running' && (preserveRunning || active.type === 'activity-summary')) {
+      this.set(active.id, { state: 'queued', next_run_at: this.now() })
     }
     this.running?.abort.abort()
     await this.loop.catch(() => {})
@@ -130,7 +151,7 @@ export class JobQueue {
         .get(opts.dedupeKey, opts.afterRunning ? 1 : 0) as Pick<JobRow, 'id' | 'payload'> | undefined
       if (existing) {
         if (opts.afterRunning && payload.force === true) {
-          const { checkpoint: _checkpoint, ...previous } = JSON.parse(existing.payload)
+          const { checkpoint: _checkpoint, progress: _progress, ...previous } = JSON.parse(existing.payload)
           this.db.prepare('UPDATE jobs SET payload = ? WHERE id = ?')
             .run(JSON.stringify({ ...previous, ...payload }), existing.id)
         }
@@ -178,7 +199,8 @@ export class JobQueue {
     const keys = Object.keys(fields) as (keyof typeof fields)[]
     const finished = fields.state === 'done' || fields.state === 'cancelled'
     const updates = keys.map(k => `${k} = ?`)
-    if (finished) updates.push("payload = json_remove(payload, '$.checkpoint')")
+    if (finished) updates.push("payload = json_remove(payload, '$.checkpoint', '$.progress')")
+    else if (fields.attempts === 0) updates.push("payload = json_remove(payload, '$.progress')")
     this.db.prepare(`UPDATE jobs SET ${updates.join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map(k => fields[k] ?? null), this.now(), id)
     if (finished) this.pruneFinished()
     this.changed(id)
@@ -228,6 +250,7 @@ export class JobQueue {
     if (job.state === 'done' || job.state === 'cancelled') return
     if (this.running?.id === id) this.running.abort.abort()
     this.set(id, { state: 'cancelled', error: null })
+    this.schedule()
   }
 
   cancelType(type: JobType): void {
@@ -242,8 +265,10 @@ export class JobQueue {
     this.schedule()
   }
 
-  private due(): JobRow | undefined {
-    return this.db.prepare(`SELECT * FROM jobs WHERE ${RUNNABLE} AND next_run_at <= ? ORDER BY next_run_at, created_at LIMIT 1`).get(this.now()) as JobRow | undefined
+  private due(excludeKey: string | null = null): JobRow | undefined {
+    return this.db.prepare(`SELECT * FROM jobs WHERE ${RUNNABLE} AND next_run_at <= ?
+      AND (? IS NULL OR dedupe_key IS NOT ?) ORDER BY next_run_at, created_at LIMIT 1`)
+      .get(this.now(), excludeKey, excludeKey) as JobRow | undefined
   }
 
   /** 安排下一次执行：有到期的任务就马上跑，否则等到最近的一个到期 */
@@ -288,7 +313,7 @@ export class JobQueue {
     this.running = { id: job.id, abort }
     const { execution: _execution, resultNote: _note, ...payload } = JSON.parse(job.payload)
     this.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id)
-    this.set(job.id, { state: 'running' })
+    this.set(job.id, { state: 'running', error: job.type === 'activity-summary' ? null : job.error })
     try {
       const updatePayload = (fields: Record<string, unknown>): boolean => {
         if (abort.signal.aborted || !this.state.isOpen || this.running?.id !== job.id) return false
@@ -297,11 +322,14 @@ export class JobQueue {
         this.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(current.payload), ...fields }), job.id)
         return true
       }
-      const { checkpoint, ...input } = payload
+      const { checkpoint, progress, ...input } = payload
       const note = await handler(input, {
-        jobId: job.id, signal: abort.signal, checkpoint,
+        jobId: job.id, signal: abort.signal, checkpoint, progress,
         saveCheckpoint: checkpoint => { updatePayload({ checkpoint }) },
         recordExecution: execution => { if (updatePayload({ execution })) this.changed(job.id) },
+        recordProgress: progress => { if (updatePayload({ progress })) this.changed(job.id) },
+        hasOtherReadyJob: () => Boolean(this.due(job.dedupe_key)),
+        defer: (delayMs, reason) => { throw new JobDeferred(delayMs, reason) },
       })
       const current = this.get(job.id)
       if (current?.state === 'running') {
@@ -310,6 +338,10 @@ export class JobQueue {
       }
     } catch (e) {
       if (!this.state.isOpen || this.get(job.id)?.state !== 'running') return
+      if (e instanceof JobDeferred) {
+        this.set(job.id, { state: 'queued', next_run_at: this.now() + Math.max(1, e.delayMs), error: e.reason ?? null })
+        return
+      }
       const code = e instanceof JotError ? e.code : 'INTERNAL'
       const message = e instanceof Error ? e.message : String(e)
       if (code === 'CANCELLED') {
@@ -318,7 +350,8 @@ export class JobQueue {
         // 模型不可用：不算失败，隔一阵再试；没配置时等设置变化来唤醒
         const wait = MODEL_WAIT_MS[Math.min(job.model_waits, MODEL_WAIT_MS.length - 1)]!
         this.set(job.id, { state: 'waiting-model', model_waits: job.model_waits + 1, next_run_at: this.now() + (code === 'LLM_NOT_CONFIGURED' ? 3_600_000 : wait), error: message })
-      } else if (code === 'LLM_REASONING_UNSUPPORTED' || job.type !== 'reindex' && (code === 'INVALID_INPUT' || code === 'LLM_CONTEXT_LIMIT')) {
+      } else if (code === 'LLM_REASONING_UNSUPPORTED' || code === 'LLM_REQUEST_FAILED'
+        || job.type !== 'reindex' && (code === 'INVALID_INPUT' || code === 'LLM_CONTEXT_LIMIT')) {
         this.set(job.id, { state: 'failed', attempts: job.attempts + 1, error: message })
       } else if ((job.type === 'classify' || job.type === 'activity-summary') && code === 'LLM_BAD_OUTPUT') {
         // 结构化输出无效时等用户处理，不反复提交同一份材料。
