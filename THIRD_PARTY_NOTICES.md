@@ -152,6 +152,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [diff](https://www.npmjs.com/package/diff/v/8.0.4) | 8.0.4 | BSD-3-Clause |
 | [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.17) | 3.4.17 | (MPL-2.0 OR Apache-2.0) |
 | [ecdsa-sig-formatter](https://www.npmjs.com/package/ecdsa-sig-formatter/v/1.0.11) | 1.0.11 | Apache-2.0 |
+| [entities](https://www.npmjs.com/package/entities/v/6.0.1) | 6.0.1 | BSD-2-Clause |
 | [entities](https://www.npmjs.com/package/entities/v/7.0.1) | 7.0.1 | BSD-2-Clause |
 | [entities](https://www.npmjs.com/package/entities/v/8.1.0) | 8.1.0 | BSD-2-Clause |
 | [estree-walker](https://www.npmjs.com/package/estree-walker/v/2.0.2) | 2.0.2 | MIT |
@@ -201,6 +202,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 | [nostics](https://www.npmjs.com/package/nostics/v/1.3.0) | 1.3.0 | MIT |
 | [openai](https://www.npmjs.com/package/openai/v/7.19.0) | 7.19.0 | Apache-2.0 |
 | [p-retry](https://www.npmjs.com/package/p-retry/v/4.6.2) | 4.6.2 | MIT |
+| [parse5](https://www.npmjs.com/package/parse5/v/8.0.0) | 8.0.0 | MIT |
 | [partial-json](https://www.npmjs.com/package/partial-json/v/0.1.7) | 0.1.7 | MIT |
 | [path-key](https://www.npmjs.com/package/path-key/v/3.1.1) | 3.1.1 | MIT |
 | [perfect-debounce](https://www.npmjs.com/package/perfect-debounce/v/2.1.0) | 2.1.0 | MIT |
@@ -264,6 +266,7 @@ The bundled Jot capability instructions and templates are maintained for Jot's o
 - `js-yaml`
 - `lucide-vue-next`
 - `markdown-it`
+- `parse5`
 - `pinia`
 - `typebox`
 - `ulid`

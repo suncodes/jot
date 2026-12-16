@@ -1,8 +1,9 @@
 import { CITATION_SOURCE } from './citations'
 import { absoluteFileHref, isAbsoluteFilePath } from './file-links'
 import type { Citation } from './types'
+import { httpUrl } from './web-links'
 
-/** 将回答出处写成普通 Markdown 链接：库内相对保存目录，库外使用文件 URL，不依赖会话或片段索引。 */
+/** 将回答出处写成可独立打开的 Markdown 链接。 */
 export function answerNoteBody(text: string, citations: Citation[], directory: string): string {
   const relative = (target: string): string => {
     const from = directory.split('/').filter(Boolean), to = target.split('/')
@@ -14,14 +15,18 @@ export function answerNoteBody(text: string, citations: Citation[], directory: s
 
 /** 共用正文出处转换，调用者决定保存位置；代码示例保持原样。 */
 export function answerSourceLinks(text: string, citations: Citation[], href: (path: string) => string | null): string {
+  const link = (label: string, target: string) => '[' + label.replace(/[\\[\]]/g, '\\$&') + '](' + target + ')'
   const replace = (value: string): string => value.replace(new RegExp(CITATION_SOURCE, 'g'), (_, marker: string) => {
-    const cite = citations.find(item => item.marker === marker && item.valid && item.chunk)
+    const cite = citations.find(item => item.marker === marker && item.valid)
+    if (cite?.web) {
+      const url = httpUrl(cite.web.url)
+      return url ? link(cite.web.title.replace(/\s+/g, ' '), url.href.replace(/[()]/g, char => char === '(' ? '%28' : '%29')) : '（来源未核实）'
+    }
     if (!cite?.chunk) return '（来源未核实）'
     const chunk = cite.chunk
     const label = chunk.path.split('/').pop()!.replace(/\.(md|markdown)$/i, '') + ':' + chunk.lineStart
-    const escaped = label.replace(/[\\[\]]/g, '\\$&')
     const target = href(chunk.path)
-    return target ? '[' + escaped + '](' + target + ')' : '（来源未核实）'
+    return target ? link(label, target) : '（来源未核实）'
   })
   // 代码示例中的出处语法原样保留。
   let fence: { marker: string; width: number } | undefined

@@ -402,6 +402,7 @@ export const t = {
     folderReference: '目录', currentMaterial: '只保留路径选择，提问时重新读取当前文件。',
     explicitSkills: '显式技能', loadedSkills: (names: string) => '已加载技能：' + names,
     preparing: '正在准备回答', sourcePassage: '本轮引用的资料片段', openCurrent: '打开当前文件', atLine: (n: number) => `第 ${n} 行`,
+    webReadAt: (time: string) => `读取于 ${time}`,
     confirmPending: '等待确认', confirmApproved: '已确认', confirmRejected: '已取消', confirmAction: '确认执行', cancelAction: '取消此操作', confirmHint: '核对目标及下方参数后执行。',
     partialFailure: '部分步骤失败', executing: '正在执行', unfinished: '未完成', completed: '已完成',
     steps: (n: number) => `${n} 步`, toolInput: '参数', toolOutput: '返回', legacyTool: '此历史记录只保存了工具摘要。',

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { t } from '@/strings'
 import { isAbsoluteFilePath } from '@shared/file-links'
+import { httpUrl } from '@shared/web-links'
 import { call } from '@/api'
 import { computed, nextTick, ref } from 'vue'
-import { Check, AlertCircle, ArrowUpRight, ChevronRight, Copy, FileText, Link, LoaderCircle, RotateCcw, Square } from 'lucide-vue-next'
+import { Check, AlertCircle, ArrowUpRight, ChevronRight, Copy, FileText, Globe, Link, LoaderCircle, RotateCcw, Square } from 'lucide-vue-next'
 import type { ChatMessage, Chunk, Citation } from '@shared/types'
 import type { ToolCall } from '@shared/assistant'
 import AppDialog from '@/components/AppDialog.vue'
@@ -74,9 +75,11 @@ const questionParts = computed(() => {
 })
 const sources = computed(() => {
   const seen = new Set<string>()
-  return (message.citations ?? []).filter(citation => {
-    if (!citation.valid || !citation.chunk || seen.has(citation.chunk.path)) return false
-    seen.add(citation.chunk.path); return true
+  return (message.citations ?? []).flatMap(citation => {
+    const target = citation.web ? httpUrl(citation.web.url)?.href : citation.chunk?.path
+    if (!citation.valid || !target || seen.has(target)) return []
+    seen.add(target)
+    return [{ citation, target, title: citation.web?.title ?? fileName(target) }]
   })
 })
 const menu = computed(() => [
@@ -88,6 +91,11 @@ const menu = computed(() => [
 function citeInfo(marker: string): CiteInfo {
   if (streaming) return { label: c.pendingSource, title: c.pendingSourceHint, state: 'pending', ai: false }
   const cite = message.citations?.find(citation => citation.marker === marker)
+  if (cite?.valid && cite.web && httpUrl(cite.web.url)) {
+    const label = cite.web.title.length > 42 ? cite.web.title.slice(0, 42) + '…' : cite.web.title
+    const time = new Date(cite.web.readAt).toLocaleString()
+    return { label, title: cite.web.url + '\n' + c.webReadAt(time) + '\n\n' + cite.web.excerpt, state: 'valid', ai: false }
+  }
   if (!cite?.valid || !cite.chunk) return { label: c.unverifiedSource, title: c.invalidCite, state: 'invalid', ai: false }
   return { label: fileName(cite.chunk.path) + ':' + cite.chunk.lineStart, title: cite.chunk.text.slice(0, 240) + (cite.chunk.generatedByAi ? '\n\n' + c.aiPage + (cite.basedOn?.length ? '，' + c.basedOn(cite.basedOn.join('、')) : '') : ''), state: 'valid', ai: cite.chunk.generatedByAi }
 }
@@ -98,8 +106,7 @@ async function answerClick(e: MouseEvent): Promise<void> {
   if (!link) return
   e.preventDefault(); preview.value = null
   if (link.dataset.cite) {
-    const citation = message.citations?.find(cite => cite.marker === link.dataset.cite)
-    if (citation?.valid && citation.chunk) passage.value = citation.chunk
+    showSource(message.citations?.find(cite => cite.marker === link.dataset.cite))
   } else {
     const href = link.dataset.file ?? link.getAttribute('href')
     if (!href) return
@@ -142,7 +149,13 @@ async function openCurrentSource(): Promise<void> {
     passage.value = null
   } catch (e) { toasts.error((e as Error).message) }
 }
-function showSource(citation: Citation): void { if (citation.chunk) passage.value = citation.chunk }
+function showSource(citation?: Citation): void {
+  if (!citation?.valid) return
+  if (citation.web) {
+    const url = httpUrl(citation.web.url)
+    if (url) window.open(url.href, '_blank', 'noopener')
+  } else if (citation.chunk) passage.value = citation.chunk
+}
 function more(action: string): void {
   if (action === 'details') { inspectContext.value = true; return }
   if (action === 'question') void copyText(question)
@@ -165,7 +178,16 @@ function more(action: string): void {
       </template>
       <div v-if="streaming && (message.waitingForCompaction || !message.text && !message.parts?.length)" class="waiting" role="status"><LoaderCircle :size="14" class="spin" /><span :data-testid="message.waitingForCompaction ? 'agent-compacting' : undefined">{{ message.waitingForCompaction ? c.compacting : c.preparing }}</span></div>
       <div v-if="message.error" class="run-status" :class="{ failed: message.error !== c.stopped }" data-testid="agent-message-error"><Square v-if="message.error === c.stopped" :size="14" /><AlertCircle v-else :size="14" /><span>{{ message.error }}</span></div>
-      <details v-if="sources.length" ref="sourceList" class="sources" data-testid="agent-sources"><summary><ChevronRight :size="13" class="chevron" /><FileText :size="13" />{{ c.sources }}<span>· {{ c.sourceCount(sources.length) }}</span></summary><div class="source-list"><button v-for="citation in sources" :key="citation.chunk!.path" class="ghost source-row" :title="citation.chunk!.path" @click="showSource(citation)"><FileText :size="14" /><span><strong>{{ fileName(citation.chunk!.path) }}<small v-if="citation.chunk!.generatedByAi" class="source-ai">AI</small></strong><small>{{ citation.chunk!.path }}</small></span><span class="source-line">:{{ citation.chunk!.lineStart }}</span><ArrowUpRight :size="13" /></button></div></details>
+      <details v-if="sources.length" ref="sourceList" class="sources" data-testid="agent-sources">
+        <summary><ChevronRight :size="13" class="chevron" /><FileText :size="13" />{{ c.sources }}<span>· {{ c.sourceCount(sources.length) }}</span></summary>
+        <div class="source-list">
+          <button v-for="source in sources" :key="source.target" class="ghost source-row" :title="source.target" @click="showSource(source.citation)">
+            <Globe v-if="source.citation.web" :size="14" /><FileText v-else :size="14" />
+            <span><strong>{{ source.title }}<small v-if="source.citation.chunk?.generatedByAi" class="source-ai">AI</small></strong><small :class="{ 'source-url': source.citation.web }">{{ source.target }}</small></span>
+            <span v-if="source.citation.chunk" class="source-line">:{{ source.citation.chunk.lineStart }}</span><ArrowUpRight :size="13" />
+          </button>
+        </div>
+      </details>
       <div v-if="!streaming" class="message-actions"><button class="ghost icon-button" :title="c.copyAnswer" :aria-label="c.copyAnswer" data-testid="agent-copy" @click="copyText(message.text)"><Copy :size="14" /></button><button v-if="message.text.trim()" class="ghost icon-button" :title="c.saveAsNote" :aria-label="c.saveAsNote" data-testid="agent-save-note" @click="savingNote = true"><FileText :size="14" /></button><button v-if="retry" class="ghost retry-action" :title="c.retryHint" :aria-label="c.retry" data-testid="agent-retry" @click="emit('retry')"><RotateCcw :size="14" />{{ c.retry }}</button><ObjectMenu v-if="menu.length" :actions="menu" :label="c.moreAnswer" trigger-id="agent-answer-more" menu-id="agent-answer-menu" @select="more" /></div>
     </template>
     <AssistantNoteDialog v-if="savingNote" :message @close="savingNote = false" />

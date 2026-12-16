@@ -48,7 +48,7 @@ interface RequestMessage { role?: string; content?: unknown; [key: string]: unkn
 interface ChatPayload { messages: RequestMessage[]; input?: never; tools?: unknown[]; [key: string]: unknown }
 interface ResponsesPayload { input: RequestMessage[] | string; messages?: never; tools?: unknown[]; [key: string]: unknown }
 export type ModelPayload = ChatPayload | ResponsesPayload
-export interface BudgetedRequest<Payload extends ModelPayload = ModelPayload> { payload: Payload; budget: ContextBudget; error?: string }
+export interface BudgetedRequest<Payload extends ModelPayload = ModelPayload> { payload: Payload; budget: ContextBudget; requiredTokens: number; error?: string }
 
 export function fitModelRequest<Payload extends ModelPayload>(payload: Payload, history: readonly string[], limits: ModelLimits, model: string, summary = ''): BudgetedRequest<Payload> {
   const margin = safetyTokens(limits.contextWindow)
@@ -73,6 +73,7 @@ export function fitModelRequest<Payload extends ModelPayload>(payload: Payload, 
   // 先保证本轮材料放得下，之后从近到远纳入完整历史，不截断问题或工具结果。
   let count = 0, messages = withHistory(0)
   let tokens = countTokens(messages)
+  const requiredTokens = tokens
   const blocked = tokens > inputBudget
   if (!blocked && userIndex >= 0) {
     let low = 0, high = history.length
@@ -91,7 +92,7 @@ export function fitModelRequest<Payload extends ModelPayload>(payload: Payload, 
   const hasTools = original.some(message => message.role === 'tool' || message.type === 'function_call_output'
     || Array.isArray(message.content) && message.content.some(block => block?.type === 'tool_result'))
   const cause = hasTools ? '本轮工具返回或累计材料' : '本轮问题、技能说明与工具定义'
-  return { payload: { ...payload, ...(responses ? { input: messages } : { messages }) }, budget,
+  return { payload: { ...payload, ...(responses ? { input: messages } : { messages }) }, budget, requiredTokens,
     ...(blocked ? { error: cause + '超出模型输入预算（估算 ' + tokens + ' / ' + inputBudget
       + ' Token）。请缩短问题、减少显式技能或查询范围，按文件行范围分段读取；也可在模型高级设置核对上下文窗口。完整对话与工具记录已保留。' } : {}) }
 }

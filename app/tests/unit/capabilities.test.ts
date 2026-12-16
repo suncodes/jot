@@ -70,7 +70,7 @@ describe('能力目录只读查看', () => {
     const result = await dispatch(handlers, 'capabilities:catalog', undefined)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.data.tools.map((tool) => tool.id)).toEqual(['calculator', 'find_files', 'grep_files', 'app_help', 'app_manage', 'list_directory', 'search', 'read', 'timeline', 'stats', 'list_tags', 'write_files', 'edit_file', 'set_properties', 'create_folder', 'move', 'trash', 'use_skill'])
+    expect(result.data.tools.map((tool) => tool.id)).toEqual(['calculator', 'read_url', 'find_files', 'grep_files', 'app_help', 'app_manage', 'list_directory', 'search', 'read', 'timeline', 'stats', 'list_tags', 'write_files', 'edit_file', 'set_properties', 'create_folder', 'move', 'trash', 'use_skill'])
     const search = JSON.parse(result.data.tools.find(t => t.id === 'search')!.parameters)
     expect(search.properties.query.type).toBe('string')
     expect(result.data.prompt).toContain('个人笔记助手')

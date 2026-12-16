@@ -76,6 +76,7 @@
 .chat-message .source-row > span:nth-child(2) { flex: 1; min-width: 0; }
 .chat-message .source-row strong { display: block; font-size: 11px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .chat-message .source-row small { font-size: 10px; color: var(--text-faint); display: block; margin-top: 2px; }
+.chat-message .source-row .source-url { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .chat-message .source-row .source-line { color: var(--text-faint); font-size: 10px; }
 .chat-message .message-actions { display: flex; align-items: center; gap: 3px; margin: 8px 0 0 -5px; min-height: 30px; }
 .chat-message .message-actions .icon-button { width: 29px; height: 29px; }

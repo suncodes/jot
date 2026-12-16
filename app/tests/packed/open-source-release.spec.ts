@@ -48,7 +48,8 @@ for (const protocol of MODEL_PROTOCOLS) test(`公开发行包 ${protocol}：资�
     expect(catalog.agents.map(agent => agent.id)).toEqual(['default'])
     expect(catalog.plugins.map(plugin => plugin.id).sort()).toEqual(['jot-core', 'jot-productivity', 'work-review'])
     expect(catalog.plugins.every(plugin => !plugin.issues.length)).toBe(true)
-    expect(catalog.tools).toHaveLength(18)
+    expect(catalog.tools).toHaveLength(19)
+    expect(catalog.tools.find(tool => tool.id === 'read_url')).toMatchObject({ enabled: true, access: 'read' })
     for (const skill of catalog.skills) {
       expect((await callOnPage(page, 'capabilities:readResource', { owner: 'skill', id: skill.id, path: 'SKILL.md' })).length).toBeGreaterThan(50)
     }

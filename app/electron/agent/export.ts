@@ -73,7 +73,7 @@ export function renderConversation(snapshot: ConversationSnapshot, format: Conve
   }
   const fields = ['# ' + line(snapshot.info.title), '', '对话编号：' + snapshot.info.conversationId,
     '创建时间：' + snapshot.info.createdAt, '更新时间：' + snapshot.info.updatedAt, '导出时间：' + snapshot.exportedAt, '',
-    '完整问答与工具过程如下。来源链接指向导出时的实际文件，文件移动后可能需要调整链接。', '',
+    '完整问答与工具过程如下。来源链接保留原文地址，文件移动后可能需要调整文件链接。', '',
     ...snapshot.messages.map((message, index) => messageMarkdown(message, index, root, target))]
   if (!snapshot.messages.length) fields.push('尚无消息。')
   if (snapshot.summaries.length) {

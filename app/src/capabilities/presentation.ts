@@ -1,4 +1,4 @@
-import { BarChart3, Bot, Calculator, CalendarDays, FileText, History, Layers, Package, Search, Sparkles, Tags, Wrench } from 'lucide-vue-next'
+import { BarChart3, Bot, Calculator, CalendarDays, FileText, Globe, History, Layers, Package, Search, Sparkles, Tags, Wrench } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import type { CapabilityCatalog, ManagedAgent, ManagedSkill, TaskSkillBinding } from '@shared/capabilities'
 import { t } from '@/strings'
@@ -13,7 +13,7 @@ export interface CapabilityRow {
   subtitle?: string
 }
 export const pageIcons = { agents: Bot, skills: Sparkles, tools: Wrench, plugins: Package, runs: History }
-const toolIcons: Record<string, Component> = { calculator: Calculator, search: Search, read: FileText, timeline: CalendarDays, stats: BarChart3, list_directory: Layers, list_tags: Tags, use_skill: Sparkles }
+const toolIcons: Record<string, Component> = { calculator: Calculator, search: Search, read: FileText, read_url: Globe, timeline: CalendarDays, stats: BarChart3, list_directory: Layers, list_tags: Tags, use_skill: Sparkles }
 export const toolIcon = (id: string): Component => toolIcons[id] ?? Wrench
 export const agentIcon = (_id: string): Component => Bot
 export const agentSource = (agent: ManagedAgent): string => agent.id === 'default' ? t.capabilities.currentConfig : agent.pluginId ? t.capabilities.pluginSource : t.capabilities.custom

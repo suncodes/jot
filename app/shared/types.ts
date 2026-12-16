@@ -240,6 +240,13 @@ export interface ConversationInfo {
   updatedAt: string
 }
 
+export interface WebCitation {
+  url: string
+  title: string
+  readAt: string
+  excerpt: string
+}
+
 /** 回答里的一处出处 */
 export interface Citation {
   /** 回答文本里的片段编号，写法是 [^编号] */
@@ -247,6 +254,7 @@ export interface Citation {
   /** 编号是否对应助手在这次对话里实际读到的片段 */
   valid: boolean
   chunk?: Chunk
+  web?: WebCitation
   /** 引用的是 AI 生成的页面时，它依据的原件 */
   basedOn?: string[]
 }
