@@ -75,7 +75,7 @@ export function buildSystemPrompt(skills: CapabilitySkill[], now = new Date()): 
   const today = localIso(now)
   const automatic = skills.filter(skill => !skill.manualOnly)
   const report = skills.some(skill => skill.id === WORK_REPORT_SKILL)
-    ? '\n- 工作日报（含重新汇总）先加载 work-report:work-report 的 references/daily.md，再调用 prepare、读取草稿和 activity、continuity。只有一个工作入口时，prepare 可只传 request: {kind:"daily"}。仅用户明确要求加班或跨日补记时合并前一日。要求回溯时看 activity 的 excerpts，不足再用 work_reports.session。整篇保存登记 coverage，顺延填入 coverage.deferred。'
+    ? '\n- 生成或重做工作日报时，先加载 work-report:work-report 的 references/daily.md，再调用 prepare、读取草稿和 activity、continuity。只有一个工作入口时，prepare 可只传 request: {kind:"daily"}。仅用户明确要求加班或跨日补记时合并前一日。要求回溯时看 activity 的 excerpts，不足再用 work_reports.session。整篇保存登记 coverage，顺延填入 coverage.deferred。单独评分按工作报告技能的只读流程读取成稿和指定材料。'
     : ''
   const skillLines = automatic.length
     ? `\n\n## 可用的技能\n任务和下面某一项吻合时，先调用 use_skill 取得做法说明，再按说明去做。用技能名和包内相对路径按需读取配套资料。\n${automatic.map((s) => `- ${s.id}：${s.description}`).join('\n')}`

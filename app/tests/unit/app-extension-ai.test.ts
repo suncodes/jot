@@ -280,26 +280,27 @@ describe('W3 应用插件与配套 AI 能力包', () => {
     expect(fs.readFileSync(app.file('content/工作/已保存日报.md'), 'utf8')).toBe('用户日报')
   })
 
-  it('真实工作日记携带标准工作总结技能；启用后通用助手可加载四类参考', async () => {
+  it('真实工作日记携带报告和评分规则；启用后通用助手可以加载', async () => {
     actualCandidate()
+    const references = ['daily', 'weekly', 'monthly', 'okr', 'scoring']
     const pending = await app.call('extensions:previewImport', { source: { kind: 'bundled', id: 'work-diary' } })
     expect(pending?.aiPlugin).toMatchObject({ id: 'work-report', issues: [], installation: { kind: 'missing' } })
-    expect(pending?.aiPlugin?.files).toEqual(expect.arrayContaining(['plugin.json', 'skills/work-report/SKILL.md', ...['daily', 'weekly', 'monthly', 'okr'].map(kind => 'skills/work-report/references/' + kind + '.md')]))
+    expect(pending?.aiPlugin?.files).toEqual(expect.arrayContaining(['plugin.json', 'skills/work-report/SKILL.md', ...references.map(kind => 'skills/work-report/references/' + kind + '.md')]))
     await app.call('extensions:confirmImport', { token: pending!.token, installAiPlugin: true })
     await app.call('capabilities:setPluginEnabled', { id: 'work-report', enabled: true })
     usesModel = true
     app.fake.setResponder(agentScript([
-      ...['daily', 'weekly', 'monthly', 'okr'].map(kind => () => ({ toolCall: { name: 'use_skill', arguments: { name: 'work-report:work-report', path: 'references/' + kind + '.md' } } })),
-      () => '四类工作报告规则已加载。',
+      ...references.map(kind => () => ({ toolCall: { name: 'use_skill', arguments: { name: 'work-report:work-report', path: 'references/' + kind + '.md' } } })),
+      () => '工作报告与评分规则已加载。',
     ]))
     const id = app.core.agent.create().conversationId
-    const run = app.core.agent.send(id, '读取工作总结的四类参考规则', { agentId: 'default', skillIds: ['work-report:work-report'], strict: false, references: [] })
+    const run = app.core.agent.send(id, '读取工作报告与评分规则', { agentId: 'default', skillIds: ['work-report:work-report'], strict: false, references: [] })
     await app.core.agent.wait(run.runId)
     const reply = app.core.agent.get(id).messages.at(-1)!
     expect(reply.error).toBeUndefined()
-    expect(reply.toolCalls).toHaveLength(4)
+    expect(reply.toolCalls).toHaveLength(references.length)
     expect(reply.toolCalls?.every(call => call.ok && !!call.output)).toBe(true)
-    expect(reply.text).toContain('四类工作报告规则已加载')
+    expect(reply.text).toContain('工作报告与评分规则已加载')
     expect(await app.core.vault.listFiles()).toEqual([])
     expect((await details()).enabled).toBe(false)
   })

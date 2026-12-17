@@ -1,9 +1,9 @@
 ---
 name: work-report
-description: 生成或更新工作日报、周报、月报及 OKR 进展。写日报时主动读取目标日与工作有关的活动摘要，必要时回溯 CLI 会话。
+description: 生成或更新工作日报、周报、月报及 OKR 进展，按工作量、完成率、工作价值独立评阅已有日报或周报。
 required_tools: [read, find_files, list_directory, app_help, app_manage]
 ---
-# 保存正式报告
+# 正式工作报告
 
 先确定报告类型、日期和用户材料范围，再加载对应规则。默认简体中文，面向主管说明事实、结果和下一步。
 
@@ -20,6 +20,10 @@ required_tools: [read, find_files, list_directory, app_help, app_manage]
 
 例如生成日报时传 `{"name":"work-report:work-report","path":"references/daily.md"}`。读取本入口时省略 `path` 或传 `SKILL.md`。生成报告前先加载对应规则。补充或删减已有报告时，结合本轮要求和同一对话中已经确定的范围，保留用户未要求变动的内容。
 
+## 评价已有日报或周报
+
+用户只要求评分时，用 `use_skill` 加载 [三维评分](references/scoring.md)。直接读取指定成稿。只给日期时，按工作日记配置和 `prepare` 找正式报告。要求评最近几篇时，在正式报告目录按报告日期或周报结束日选实际存在的文件。用用户指定的补充材料核对证据。只指定成稿时，以其正文为依据。把报告期间、三维分数、理由和待核实事项返回到对话，此流程只读取材料。
+
 ## 路径与取材
 
 用 app_help 的 group=work_reports 查询分组；查询单项使用 name=work_reports.write 等实际完整名称。返回的 parameters 是 args 的结构，example 是 app_manage 的完整参数，可按实际值填入。`prepare` 返回的 `source` 不要改成路径对象，保存时沿用它。
@@ -35,6 +39,8 @@ prepare 只计算候选，不代表文件存在。path 是正式目标，days �
 ## 事实与保存
 
 草稿决定日报主线。生成或重新汇总日报时，默认用 `work_reports.activity` 读取目标日的相关活动摘要及新增证据，按日报规则决定是否回溯原始 CLI 会话。用户明确提到加班、跨日补记或要求并入上一日未汇报的进展时，再扩展到前一日。周月报优先汇总正式日报或周报，OKR 从正式材料提炼进展。区分计划、分析、实现、静态校验、真实联调和发布，同一成果只写一次。
+
+生成或重做完整日报、周报时，起草前用 `use_skill` 加载 [三维评分](references/scoring.md)，按报告期间核对目标、交付和验证证据，合并重复事项，再组织正文。定稿前复核事实和阶段，保留关键阻塞与待验收项，随后给三维参考分。局部修改只复核受影响的内容。报告正文和评分分别放在正式文件与对话中。
 
 用户要求生成或更新正式报告时，调用 `work_reports.write`，沿用 `source` 和 `prepare` 返回的 `request`。`body` 只放正文。需要跨轮累积的日报事项使用单独的 `coverage` 参数。应用保留正式目标原有属性并回读核对。日报写入参数示例。
 
